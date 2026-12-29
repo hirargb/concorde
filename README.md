@@ -1,4 +1,7 @@
-# insanely-fast-ci
+# Concorde
+
+Named after the airliner that flew at twice the speed of sound. The word means agreement, and this tool must agree with vitest on every
+test. The commands start with `ffci`.
 
 Runs a full vitest suite on one warm machine with one compile. It supports Cloudflare Workers (D1, R2, KV,
 queues, Durable Objects, the cache) and plain vitest projects (Node,

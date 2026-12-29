@@ -26,4 +26,4 @@ jobs:
           WRANGLER_SEND_METRICS: 'false'
           # A branch runs only the tests that its changes affect. The main branch runs all of them.
           CHANGED: ${{ github.ref != 'refs/heads/main' && '--changed' || '--all' }}
-        run: git clean -ffdxq -e node_modules && node --no-warnings "$HOME/insanely-fast-ci/bin/ffci.ts" $CHANGED .
+        run: git clean -ffdxq -e node_modules && node --no-warnings "$HOME/concorde/bin/ffci.ts" $CHANGED .

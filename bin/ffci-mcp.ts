@@ -9,7 +9,7 @@ import { TOOL_VERSION } from "../src/plan.ts";
 
 await runCommand(async (stopped) => {
   const server = new AgentServer({
-    name: "insanely-fast-ci",
+    name: "concorde",
     version: TOOL_VERSION,
     instructions: "Runs the tests and the CI steps of one project on this computer.",
     tools: createTools(path.resolve(process.argv[2] ?? ".")),
