@@ -1,6 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 
+import { labelOf } from "../results.ts";
 import type { RunReport } from "../runTests.ts";
 import type { CodeVersion } from "./git.ts";
 
@@ -45,7 +46,9 @@ export const testName = (file: string, name: string) => `${file} > ${name}`;
 export function toHistoryEntry(report: RunReport, code: CodeVersion | null): TestRunEntry {
   const ran = report.files.filter(({ isReused }) => !isReused);
   const namesWhere = (matches: (test: (typeof ran)[number]["tests"][number]) => boolean) =>
-    ran.flatMap(({ file, tests }) => tests.filter(matches).map(({ name }) => testName(file, name)));
+    ran.flatMap((result) =>
+      result.tests.filter(matches).map(({ name }) => testName(labelOf(result), name)),
+    );
   return {
     kind: "tests",
     at: new Date().toISOString(),
@@ -53,10 +56,12 @@ export function toHistoryEntry(report: RunReport, code: CodeVersion | null): Tes
     ok: report.ok,
     durationMs: Math.round(report.totalMs),
     passed: report.counts.passed,
-    files: Object.fromEntries(ran.map(({ file, durationMs }) => [file, Math.round(durationMs)])),
+    files: Object.fromEntries(
+      ran.map((result) => [labelOf(result), Math.round(result.durationMs)]),
+    ),
     failed: [
       ...namesWhere(({ status }) => status === "failed"),
-      ...ran.filter(({ error }) => error !== null).map(({ file }) => file),
+      ...ran.filter(({ error }) => error !== null).map(labelOf),
     ],
     retried: namesWhere(({ status, retries = 0 }) => status === "passed" && retries > 0),
   };

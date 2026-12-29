@@ -7,10 +7,19 @@ import type { VitestReport } from "./compareReports.ts";
 import { requireFromVitest } from "./projectRequire.ts";
 import type { FileResult, TestStatus } from "./results.ts";
 
+/** How to start vitest for one project. */
+export interface VitestCommand {
+  /** The folder of the main config. */
+  readonly root: string;
+  readonly configFile?: string;
+  readonly project: string | null;
+  /** The file names are relative to this folder. */
+  readonly projectRoot: string;
+}
+
 /** Vitest itself, for the files that this tool cannot run or that failed. */
 export async function runWithVitest(
-  root: string,
-  configFile: string | undefined,
+  { root, configFile, project, projectRoot }: VitestCommand,
   files: readonly string[],
 ): Promise<readonly FileResult[]> {
   if (files.length === 0) return [];
@@ -26,12 +35,13 @@ export async function runWithVitest(
       "--reporter=json",
       `--outputFile=${output}`,
       "--coverage.enabled=false",
-      ...files,
+      ...(project === null ? [] : ["--project", project]),
+      ...files.map((file) => path.relative(root, path.join(projectRoot, file))),
     ];
     await runNode(root, command);
     if (!fs.existsSync(output)) return [];
     const report: VitestReport = JSON.parse(fs.readFileSync(output, "utf8"));
-    return report.testResults.map((result) => toFileResult(fs.realpathSync(root), result));
+    return report.testResults.map((result) => toFileResult(fs.realpathSync(projectRoot), result));
   } finally {
     process.off("exit", clean);
     clean();

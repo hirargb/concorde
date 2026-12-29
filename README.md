@@ -60,6 +60,17 @@ Following the functions costs time, so a run in which every file is affected is 
 
 Needs Node 26, which runs the TypeScript files directly. There is no build. The tested project must have its `node_modules`.
 
+## Several machines and several projects
+
+`--shard 2/3` runs the second of three parts. All machines must have the same files, and each one writes its report with `--json`. Then one
+job joins the reports. It fails when a part is absent, when a file did not run exactly once, or when a test failed:
+
+    node bin/ffci-test.ts --root <project> --shard 2/3 --json part2.json
+    node bin/ffci-merge.ts part1.json part2.json part3.json --json all.json
+
+`test.projects` works with folders, patterns, config files and inline configs, with `extends`. A project that needs a plugin or an option
+that this tool lacks runs in vitest, and the others run here.
+
 ## Steps, reports and history
 
 - **Skipped steps.** A step with `"paths": ["src/**", "yarn.lock"]` does not run when it passed before on the same files. The paths must
@@ -128,7 +139,7 @@ Each test gives the same result as in vitest. One hono file needs the check in v
 seeded faults, vitest shows 893 failed tests in the files that this tool runs, and this tool fails all 893 without the check. An earlier
 run with vitest 4 and zod, hono and jotai gave the same for 1027 failed tests.
 
-hono ran with its main settings in one project, because this tool does not support `test.projects`. Vite 8 has no esbuild, so jotai needs
+hono ran with its main settings in one project. With its own config of five projects, all 7036 results are the same as in vitest. Vite 8 has no esbuild, so jotai needs
 `FFCI_ESBUILD`, the folder of an esbuild package.
 
 Of Cloudflare's own examples, `d1` runs here alone. `basics-unit-integration-self` and `request-mocking` pass with the check in vitest. The

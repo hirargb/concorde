@@ -8,6 +8,7 @@
     "ffci": "bin/ffci.ts",
     "ffci-test": "bin/ffci-test.ts",
     "ffci-compare": "bin/ffci-compare.ts",
+    "ffci-merge": "bin/ffci-merge.ts",
     "ffci-history": "bin/ffci-history.ts"
   },
   "scripts": {

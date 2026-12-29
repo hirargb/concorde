@@ -1,4 +1,5 @@
 import * as fs from "node:fs";
+import * as path from "node:path";
 
 import type { RunReport } from "../runTests.ts";
 
@@ -17,7 +18,7 @@ const TYPESCRIPT_ERROR = /^(\S+?)[(:](\d+)[,:]\d+\)?(?: -|:) error (TS\d+: .*)$/
 export function toAnnotations({ files }: Pick<RunReport, "files">): Annotation[] {
   return files.flatMap(({ file, error, tests }) => {
     const at = (title: string, text: string): Annotation => {
-      const [, position = ""] = text.split(`${file}:`);
+      const [, position = ""] = text.split(`${path.basename(file)}:`);
       const line = /^\d+/.exec(position)?.[0];
       return { file, line: line ? Number(line) : null, title, message: firstLines(text) };
     };

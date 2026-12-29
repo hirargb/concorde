@@ -11,7 +11,10 @@ export interface TestResult {
 }
 
 export interface FileResult {
+  /** Relative to the root of the run. */
   readonly file: string;
+  /** The name of its project, when the config has several. One file can be in two projects. */
+  readonly project?: string;
   /** Vitest runs the files that this tool cannot run or that failed. */
   readonly runner: "ffci" | "vitest";
   readonly tests: readonly TestResult[];
@@ -23,6 +26,10 @@ export interface FileResult {
   /** The file did not run, because no change affects it. This is the result of its last pass. */
   readonly isReused?: boolean;
 }
+
+/** A name for people, which is different for one file in two projects. */
+export const labelOf = ({ file, project }: Pick<FileResult, "file" | "project">) =>
+  project === undefined ? file : `|${project}| ${file}`;
 
 export const failedFile = (file: string, error: string): FileResult => ({
   file,

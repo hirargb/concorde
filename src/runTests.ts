@@ -1,15 +1,23 @@
 import * as os from "node:os";
+import * as path from "node:path";
 
-import { runWithVitest } from "./confirm.ts";
+import { runWithVitest, type VitestCommand } from "./confirm.ts";
 import { describeError, ProjectError } from "./errors.ts";
 import { NO_PLAN, orderByDuration, readPlan, writePlan } from "./plan.ts";
 import { bundle } from "./project/bundle.ts";
-import { loadConfig } from "./project/config.ts";
-import { loadEsbuild } from "./project/esbuild.ts";
+import { type Esbuild, loadEsbuild } from "./project/esbuild.ts";
+import { type Project, loadProjects } from "./project/projects.ts";
 import { cacheDirectory, type DeferredTest, readSettings } from "./project/settings.ts";
+import { selectShard, type Shard } from "./project/shard.ts";
 import { createLocator } from "./project/sourceLocations.ts";
 import { findTestFiles, type TestFile } from "./project/testFiles.ts";
-import { failedFile, type FileResult, type TestResult, type TestStatus } from "./results.ts";
+import {
+  failedFile,
+  type FileResult,
+  labelOf,
+  type TestResult,
+  type TestStatus,
+} from "./results.ts";
 import { Selection } from "./selection/selection.ts";
 import { WorkerPool } from "./worker/pool.ts";
 
@@ -28,14 +36,21 @@ export interface RunOptions {
   readonly changed?: boolean;
   /** How often a failed test runs again, instead of the number in the vitest config. */
   readonly retry?: number;
+  /** Runs only one part of the files. */
+  readonly shard?: Shard;
 }
 
 export interface RunReport {
   readonly ok: boolean;
+  readonly shard: Shard | null;
+  /** The files of all shards. A merge proves with this that each file ran. */
+  readonly allFiles: readonly string[];
   readonly files: readonly FileResult[];
   readonly counts: Readonly<Record<TestStatus, number>>;
   /** Entries of workerdOnly whose test passes here now. */
   readonly staleDeferrals: readonly DeferredTest[];
+  /** The projects that only vitest can run, each with the reason. */
+  readonly vitestProjects: readonly string[];
   /** With `changed`: why every file ran, when the changes could not be read. */
   readonly selectionProblem: string | null;
   /** With `changed`: why each file ran. */
@@ -51,34 +66,97 @@ const FILES_PER_WORKER = 7;
 const workerCount = (fileCount: number) =>
   Math.max(1, Math.min(os.availableParallelism() - 2, Math.ceil(fileCount / FILES_PER_WORKER)));
 
-/** Runs every test file of the project, on several processes, after one compile. */
-export async function runTests({
-  root,
-  configFile,
-  filter = [],
-  workers,
-  cache = cacheDirectory(root),
-  confirm = true,
-  fileTimeoutMs = 120_000,
-  changed = false,
-  retry,
-}: RunOptions): Promise<RunReport> {
+/** Runs every test file of every project in the vitest config. */
+export async function runTests(options: RunOptions): Promise<RunReport> {
+  const startedAt = performance.now();
+  const { root, configFile, cache = cacheDirectory(root), shard } = options;
+  const esbuild = loadEsbuild(root);
+  const projects = await loadProjects(root, esbuild, configFile);
+  const running: Promise<RunReport>[] = [];
+  for (const [index, project] of projects.entries()) {
+    const label = ({ file }: { readonly file: string }) => ({
+      file: path.relative(root, path.join(project.root, file)),
+      ...(project.name !== null && { project: project.name }),
+    });
+    const projectOptions = {
+      ...options,
+      cache: project.name === null ? cache : path.join(cache, `project-${index}`),
+      // Else the first part would get the only file of every small project.
+      ...(shard && { shard: { ...shard, index: ((shard.index - 1 + index) % shard.count) + 1 } }),
+    };
+    const ownWork = Promise.withResolvers<void>();
+    const start = (chosen: Project) =>
+      runProject(chosen, esbuild, projectOptions, ownWork.resolve).then((report) => ({
+        ...report,
+        files: report.files.map((result) => ({ ...result, ...label(result) })),
+        allFiles: report.allFiles.map((file) => labelOf(label({ file }))),
+        reasons: new Map(
+          [...report.reasons].map(([file, reason]) => [labelOf(label({ file })), reason]),
+        ),
+      }));
+    const report = start(project).catch((error: unknown) => {
+      const canUseVitest = error instanceof ProjectError && options.confirm !== false;
+      // With only one project there is nothing left to save, so the person must see the error.
+      if (!canUseVitest || project.name === null || project.problem !== null) throw error;
+      const problem = error.message;
+      return start({ ...project, problem });
+    });
+    running.push(report);
+    // The work here goes one project after another, because each one uses all cores. The checks in
+    // vitest are few, so they go on beside the next project.
+    await Promise.race([ownWork.promise, report.catch(() => {})]);
+  }
+  const reports = await Promise.all(running);
+  const allFiles = reports.flatMap((report) => report.allFiles);
+  if (allFiles.length === 0) throw new ProjectError("no test files found");
+  const merged = mergeReports(reports);
+  if (!shard && !options.filter?.length) {
+    const ran = new Set(merged.files.map(fileOf));
+    const unknown = readSettings(root).workerdOnly.find(({ file }) => !ran.has(file));
+    if (unknown) throw new ProjectError(`ffci.json: no such test file: ${unknown.file}`);
+  }
+  return {
+    ...merged,
+    shard: shard ?? null,
+    allFiles,
+    totalMs: performance.now() - startedAt,
+  };
+}
+
+/** Runs the test files of one project on several processes, after one compile. */
+async function runProject(
+  { name: projectName, root, config: loaded, problem }: Project,
+  esbuild: Esbuild,
+  options: RunOptions & { readonly cache: string },
+  /** Called when only checks in vitest are left. */
+  onOwnWorkDone: () => void,
+): Promise<RunReport> {
+  const { filter = [], workers, cache, confirm = true, fileTimeoutMs = 120_000 } = options;
+  const { changed = false, retry, shard, configFile } = options;
   const startedAt = performance.now();
   const plan = readPlan(cache);
-  const esbuild = loadEsbuild(root);
-  const loaded = await loadConfig(root, esbuild, configFile);
   const config = retry === undefined ? loaded : { ...loaded, retry };
-  const { workerdOnly } = readSettings(root);
-  const files = findTestFiles(root, config).filter(
-    ({ name }) => filter.length === 0 || filter.some((text) => name.includes(text)),
+  const { workerdOnly } = readSettings(options.root);
+  const toLabel = (name: string) => path.relative(options.root, path.join(root, name));
+  const all = findTestFiles(root, config).filter(
+    ({ name }) => filter.length === 0 || filter.some((text) => toLabel(name).includes(text)),
   );
-  if (files.length === 0) throw new ProjectError("no test files found");
+  const files = shard ? selectShard(all, shard) : all;
+  const allFiles = all.map(({ name }) => name);
+  if (files.length === 0) return { ...EMPTY_REPORT, allFiles };
+  const vitest: VitestCommand = {
+    root: options.root,
+    project: projectName,
+    projectRoot: root,
+    ...(configFile !== undefined && { configFile }),
+  };
+  if (problem !== null && !confirm) throw new ProjectError(`${projectName}: ${problem}`);
   const isForVitest = ({ name, needsVitest, hash }: TestFile) =>
-    confirm && (needsVitest || plan.vitestFiles[name] === hash);
+    confirm && (problem !== null || needsVitest || plan.vitestFiles[name] === hash);
   const own = files.filter((file) => !isForVitest(file));
   const vitestNames = files.filter(isForVitest).map(({ name }) => name);
   // Vitest works on these files while this tool compiles and runs the others.
-  const delegated = runWithVitest(root, configFile, vitestNames);
+  const delegated = runWithVitest(vitest, vitestNames);
   const compiling = bundle(root, config, esbuild, own);
   const { selection, selectionProblem } = changed
     ? await select(root, cache, config, await compiling, own)
@@ -104,7 +182,13 @@ export async function runTests({
     fileTimeoutMs,
     selection !== null,
   );
-  const deferrals = workerdOnly.filter(({ file }) => files.some(({ name }) => name === file));
+  pool[Symbol.dispose]();
+  onOwnWorkDone();
+  // The settings name a file from the root of the run, and a project from its own root.
+  const deferrals = workerdOnly.flatMap((deferral) => {
+    const found = files.find(({ name }) => toLabel(name) === deferral.file);
+    return found ? [{ ...deferral, file: found.name }] : [];
+  });
   const isDeferred = (file: string, test: TestResult) =>
     deferrals.some((deferral) => deferral.file === file && deferral.test === test.name);
   // The deferrals are applied to a reused result again.
@@ -112,7 +196,7 @@ export async function runTests({
     result.error === null &&
     result.tests.length > 0 &&
     result.tests.every((test) => test.status !== "failed" || isDeferred(result.file, test));
-  selection?.save(results.filter(isExpected), traces, files);
+  selection?.save(results.filter(isExpected), traces, all);
 
   let reported: readonly FileResult[] = results;
   if (!reported.every(isExpected)) {
@@ -126,26 +210,67 @@ export async function runTests({
     ...completeResults(vitestNames, await delegated),
   ].toSorted(byFile);
   const { results: deferred, stale } = applyDeferrals(complete, deferrals);
-  const final = confirm ? await confirmFailures(root, configFile, deferred) : deferred;
+  const final = confirm ? await confirmFailures(vitest, deferred) : deferred;
   if (filter.length === 0) {
     // A file that failed here and passed in vitest starts in vitest next time, beside the others.
     const passedInVitest = new Set(
       final.filter((result) => result.runner === "vitest" && !hasFailure(result)).map(fileOf),
     );
     const vitestFiles = files.filter(({ name }) => passedInVitest.has(name));
-    const hashes = Object.fromEntries(vitestFiles.map(({ name, hash }) => [name, hash]));
-    writePlan(cache, changed ? plan : NO_PLAN, results, usedPaths, hashes);
+    const inShard = new Set(files.map(({ name }) => name));
+    const others = Object.entries(plan.vitestFiles).filter(([name]) => !inShard.has(name));
+    const hashes = Object.fromEntries([
+      ...(shard ? others : []),
+      ...vitestFiles.map(({ name, hash }) => [name, hash] as const),
+    ]);
+    writePlan(cache, changed || shard ? plan : NO_PLAN, results, usedPaths, hashes);
   }
   const counts = countStatuses(final);
   return {
     ok: !final.some(hasFailure),
+    shard: null,
+    allFiles,
     files: final,
     counts,
-    staleDeferrals: stale,
+    staleDeferrals: stale.map((deferral) => ({ ...deferral, file: toLabel(deferral.file) })),
+    vitestProjects: problem === null ? [] : [`${projectName}: ${problem}`],
     selectionProblem,
     reasons: selection?.reasons ?? new Map(),
     buildMs,
     totalMs: performance.now() - startedAt,
+  };
+}
+
+const EMPTY_REPORT: RunReport = {
+  ok: true,
+  shard: null,
+  allFiles: [],
+  files: [],
+  counts: { passed: 0, failed: 0, skipped: 0, deferred: 0 },
+  staleDeferrals: [],
+  vitestProjects: [],
+  selectionProblem: null,
+  reasons: new Map(),
+  buildMs: 0,
+  totalMs: 0,
+};
+
+/** Joins the reports of several projects or several machines. */
+export function mergeReports(reports: readonly RunReport[]): RunReport {
+  const files = reports.flatMap((report) => report.files);
+  return {
+    ok: reports.every(({ ok }) => ok),
+    shard: null,
+    allFiles: reports.flatMap((report) => report.allFiles),
+    files,
+    counts: countStatuses(files),
+    staleDeferrals: reports.flatMap((report) => report.staleDeferrals),
+    vitestProjects: [...new Set(reports.flatMap((report) => report.vitestProjects))],
+    selectionProblem:
+      reports.map((report) => report.selectionProblem).find((problem) => problem !== null) ?? null,
+    reasons: new Map(reports.flatMap((report) => [...report.reasons])),
+    buildMs: reports.reduce((sum, { buildMs }) => sum + buildMs, 0),
+    totalMs: Math.max(0, ...reports.map(({ totalMs }) => totalMs)),
   };
 }
 
@@ -168,13 +293,12 @@ const hasFailure = ({ error, tests }: FileResult) =>
 
 /** This tool is a copy of the real runtime, so a failure counts only when the original agrees. */
 async function confirmFailures(
-  root: string,
-  configFile: string | undefined,
+  vitest: VitestCommand,
   results: readonly FileResult[],
 ): Promise<readonly FileResult[]> {
   const isUnconfirmed = (result: FileResult) => result.runner === "ffci" && hasFailure(result);
   const failed = results.filter(isUnconfirmed).map(({ file }) => file);
-  const confirmed = await runWithVitest(root, configFile, failed);
+  const confirmed = await runWithVitest(vitest, failed);
   const verdicts = new Map(confirmed.map((result) => [result.file, result]));
   return results.map((result) =>
     isUnconfirmed(result) ? (verdicts.get(result.file) ?? result) : result,
