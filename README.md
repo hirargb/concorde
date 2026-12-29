@@ -19,11 +19,19 @@ reused from an earlier run. The project has no packages of its own.
 
 ## Commands
 
-    node bin/ffci.mjs <project>                      all steps of <project>/ffci.json, in parallel
-    node bin/ffci-test.mjs --root <project> [name]   only the tests, or only the files that match a name
-    node bin/ffci-compare.mjs fast.json vitest*.json compare with vitest's JSON reports, test by test
+    node bin/ffci.ts <project>                      all steps of <project>/ffci.json, in parallel
+    node bin/ffci-test.ts --root <project> [name]   only the tests, or only the files that match a name
+    node bin/ffci-compare.ts fast.json vitest*.json compare with vitest's JSON reports, test by test
 
-Needs Node 26. The tested project must have its `node_modules`.
+Needs Node 26, which runs the TypeScript files directly. There is no build. The tested project must have its `node_modules`.
+
+## Code
+
+- `src/runTests.ts` runs the tests of a project, and `src/pipeline.ts` runs the steps of `ffci.json`.
+- `src/project/` reads the project: its settings, its configuration and the compile.
+- `src/worker/` is the process that runs test files, and the pool that starts it.
+- `src/vitest/` collects and executes the tests of one file.
+- `src/d1/` and `src/r2.ts` are the storage. `src/virtualClock.ts` is the time.
 
 ## What it does not replace
 
@@ -51,7 +59,11 @@ the one deferred test is the only difference. On the faulty copy, vitest fails 2
 
 ## Tests
 
-    node --no-warnings --test test/*.test.mjs
-    FFCI_LIBS=<project with vitest installed> node --no-warnings --test test/*.test.mjs
+    node --no-warnings --test 'src/**/*.test.ts' 'bin/*.test.ts'
 
-Without `FFCI_LIBS`, the end-to-end tests are skipped and the output says so.
+The end-to-end tests need the environment variable `FFCI_LIBS`: the path of a project that has vitest installed. Without it they
+are skipped, and the output says so. This is the case on GitHub, because this project installs no packages.
+
+The types are strict. This project has no TypeScript package, so the check uses one from another project:
+
+    node <project>/node_modules/typescript/bin/tsc -p . --typeRoots <project>/node_modules/@types
