@@ -14,6 +14,7 @@ Cloudflare Workers in memory. [How it works](docs/internals/01_architecture.md) 
 ## Where code lives
 
 - `apps/cli` has the commands. `apps/mcp` is the server for coding agents. `apps/cache-server` is the build cache.
+  `apps/runners` gives each GitHub job a new machine.
 - `packages/runner` runs the tests of a project: the plan, the processes and the check in vitest.
 - `packages/project` reads the config of a project and compiles it.
 - `packages/vitest-runtime` collects and executes the tests of one file.

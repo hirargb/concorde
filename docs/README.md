@@ -9,6 +9,7 @@ New here? [Get your first run](user/getting-started.md), then pick what you need
 - [Split a run over machines](user/shards-and-projects.md)
 - [Let a coding agent run your tests](user/coding-agents.md)
 - [Share a build cache](user/build-cache.md) between Nx, Turborepo or Bazel jobs
+- [Run GitHub jobs on your own server](user/job-machines.md)
 - [Fix an error](user/troubleshooting.md)
 
 Working on Concorde itself? Start with [development](operations/00_development.md) and
