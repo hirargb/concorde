@@ -12,7 +12,7 @@ interface WaitOptions {
 }
 
 /** The part of vitest's `vi` that needs no module mocks. */
-export function createVi(spies: SpyLibrary, collector: Collector) {
+export function createVi(spies: SpyLibrary, collector: Collector, resetModules: () => void) {
   const globals = new Stubs(globalThis);
   const environment = new Stubs(process.env);
   let timers: FakeTimers | null = null;
@@ -46,6 +46,10 @@ export function createVi(spies: SpyLibrary, collector: Collector) {
     spyOn: spies.spyOn,
     isMockFunction: spies.isMockFunction,
     mocked: <T>(value: T) => value,
+    resetModules() {
+      resetModules();
+      return vi;
+    },
 
     restoreAllMocks() {
       spies.restoreAllMocks();

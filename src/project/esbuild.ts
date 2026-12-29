@@ -1,6 +1,8 @@
-import * as fs from "node:fs";
 import { createRequire } from "node:module";
 import * as path from "node:path";
+
+import { ProjectError } from "../errors.ts";
+import { requireFromVitest } from "../projectRequire.ts";
 
 export interface BuildMessage {
   readonly text: string;
@@ -67,11 +69,29 @@ export interface Esbuild {
   }>;
 }
 
-/** The esbuild that the tested project already has, usually through vite. */
+/**
+ * The esbuild that the tested project already has, usually through vite. Vite 8 has none, so the
+ * environment variable FFCI_ESBUILD can give the folder of one.
+ */
 export function loadEsbuild(root: string): Esbuild {
-  const vite = path.join(root, "node_modules/vite/package.json");
-  const owner = fs.existsSync(vite) ? fs.realpathSync(vite) : path.join(root, "package.json");
-  return createRequire(owner)("esbuild");
+  const viteOf = (require: NodeJS.Require) => createRequire(require.resolve("vite/package.json"));
+  const project = createRequire(path.join(root, "package.json"));
+  const given = process.env["FFCI_ESBUILD"];
+  const places = [
+    () => viteOf(project)("esbuild"),
+    () => viteOf(requireFromVitest(root))("esbuild"),
+    () => project("esbuild"),
+    () => given && project(path.resolve(given)),
+  ];
+  for (const load of places) {
+    try {
+      const esbuild = load();
+      if (esbuild) return esbuild;
+    } catch (error) {
+      if (Object(error).code !== "MODULE_NOT_FOUND") throw error;
+    }
+  }
+  throw new ProjectError("this project has no esbuild: set FFCI_ESBUILD to the folder of one");
 }
 
 const UNRESOLVED = /^Could not resolve "(.*)"$/;

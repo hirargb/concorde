@@ -7,6 +7,8 @@ import { ProjectError } from "../errors.ts";
 import type { ProjectConfig } from "./config.ts";
 import { type Esbuild, type Plugin, unresolvedImports } from "./esbuild.ts";
 import { expandGlobImports } from "./globImports.ts";
+import { parseReloadKey, reloadKey, rewriteModuleUse } from "./moduleReloads.ts";
+import type { TestFile } from "./testFiles.ts";
 import type { Alias } from "./vitestConfig.ts";
 
 export const BUNDLE_NAME = "ffci.js";
@@ -14,6 +16,7 @@ export const BUNDLE_NAME = "ffci.js";
 export const RAW_PREFIX = "raw:";
 /** The bundle asks for a module that does not exist with this prefix, when a file imports it. */
 export const MISSING_PREFIX = "missing:";
+const RELOAD_PREFIX = "ffci-reload:";
 const IMPORT_META = {
   url: "__ffciUrl",
   dirname: "__ffciDirname",
@@ -47,9 +50,12 @@ export async function bundle(
   root: string,
   config: ProjectConfig,
   esbuild: Esbuild,
-  files: readonly string[],
+  files: readonly TestFile[],
   options: { readonly sourceMap?: boolean } = {},
 ): Promise<Bundle> {
+  const rewritten = new Set(
+    files.filter(({ needsRewrite }) => needsRewrite).map(({ name }) => path.join(root, name)),
+  );
   const build = (missing: ReadonlySet<string>) =>
     esbuild.build({
       stdin: { contents: entrySource(root, config, files), resolveDir: root, loader: "js" },
@@ -80,9 +86,10 @@ export async function bundle(
       plugins: [
         externalModules(missing, config.worker ? [] : LOADED_BY_NODE),
         rawImports,
+        ...(rewritten.size > 0 ? [reloads] : []),
         ...(config.aliases.length > 0 ? [aliases(config.aliases)] : []),
         ...(config.jsxImportSource?.startsWith(".") ? [relativeJsxRuntime(root)] : []),
-        importMeta(config.worker ? /\.(?:spec|test)\.[mc]?tsx?$/ : /\.[mc]?[jt]sx?$/),
+        importMeta(config.worker ? /\.(?:spec|test)\.[mc]?tsx?$/ : /\.[mc]?[jt]sx?$/, rewritten),
       ],
     });
 
@@ -111,15 +118,26 @@ const nodeOptions = ({ conditions }: ProjectConfig) => ({
   conditions: [...conditions, "development"],
 });
 
-function entrySource(root: string, config: ProjectConfig, files: readonly string[]): string {
+function entrySource(root: string, config: ProjectConfig, files: readonly TestFile[]): string {
   const load = (file: string) => `() => import(${JSON.stringify(file)})`;
-  const entries = files.map((file) => `${JSON.stringify(file)}: ${load(path.join(root, file))},`);
+  const entries = files.map(
+    ({ name }) => `${JSON.stringify(name)}: ${load(path.join(root, name))},`,
+  );
+  const reloadEntries = files.flatMap(({ name, reloads: specifiers }) =>
+    specifiers.map((specifier) => {
+      const key = reloadKey(path.join(root, name), specifier);
+      return `${JSON.stringify(key)}: ${load(`${RELOAD_PREFIX}${key}`)},`;
+    }),
+  );
   const main = config.worker?.main;
   return [
     `__ffciExports.main = ${main ? load(main) : "null"};`,
     `__ffciExports.setupFiles = [${config.setupFiles.map(load).join(", ")}];`,
     "__ffciExports.files = {",
     ...entries,
+    "};",
+    "__ffciExports.reloads = {",
+    ...reloadEntries,
     "};",
   ].join("\n");
 }
@@ -160,6 +178,23 @@ const rawImports: Plugin = {
       const file = path.resolve(args.resolveDir, args.path.slice(0, -"?raw".length));
       if (!fs.existsSync(file)) return { errors: [{ text: `file not found: ${file}` }] };
       return { path: file, namespace: "ffci-raw" };
+    });
+  },
+};
+
+/** Finds the module of a reload from the place of the test file that asks for it. */
+const reloads: Plugin = {
+  name: "reloads",
+  setup(build) {
+    build.onResolve({ filter: new RegExp(`^${RELOAD_PREFIX}`) }, async (args) => {
+      const { file, specifier } = parseReloadKey(args.path.slice(RELOAD_PREFIX.length));
+      const found = await build.resolve(specifier, {
+        kind: args.kind,
+        resolveDir: path.dirname(file),
+        importer: file,
+      });
+      if (found.errors.length > 0) return { errors: found.errors };
+      return { path: found.path, namespace: found.namespace };
     });
   },
 };
@@ -213,12 +248,13 @@ const relativeJsxRuntime = (root: string): Plugin => ({
 });
 
 /** Declares in each module the names that stand for its import.meta and its CommonJS values. */
-const importMeta = (filter: RegExp): Plugin => ({
+const importMeta = (filter: RegExp, rewritten: ReadonlySet<string>): Plugin => ({
   name: "import-meta",
   setup(build) {
     build.onLoad({ filter }, (args) => {
       const source = fs.readFileSync(args.path, "utf8");
-      if (!/import\.meta|__dirname|__filename/.test(source)) return undefined;
+      const isRewritten = rewritten.has(args.path);
+      if (!isRewritten && !/import\.meta|__dirname|__filename/.test(source)) return undefined;
       const directory = path.dirname(args.path);
       const names = [
         [IMPORT_META.url, pathToFileURL(args.path).href],
@@ -232,9 +268,12 @@ const importMeta = (filter: RegExp): Plugin => ({
         .filter(([name]) => !new RegExp(`\\b(?:var|let|const)\\s+${name}\\b`).test(source))
         .map(([name, value]) => `var ${name} = ${JSON.stringify(value)};`)
         .join(" ");
-      const code = source.includes("import.meta.glob")
+      const expanded = source.includes("import.meta.glob")
         ? expandGlobImports(source, args.path)
         : source;
+      const code = isRewritten
+        ? rewriteModuleUse(expanded, args.path, `${BUNDLE_PARAMETERS[1]}.reload`)
+        : expanded;
       const loader = TYPESCRIPT_LOADERS[path.extname(args.path)] ?? "js";
       return { contents: `${header} ${code}`, loader };
     });

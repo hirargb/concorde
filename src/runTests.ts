@@ -8,7 +8,7 @@ import { loadConfig } from "./project/config.ts";
 import { loadEsbuild } from "./project/esbuild.ts";
 import { cacheDirectory, type DeferredTest, readSettings } from "./project/settings.ts";
 import { createLocator } from "./project/sourceLocations.ts";
-import { findTestFiles } from "./project/testFiles.ts";
+import { findTestFiles, type TestFile } from "./project/testFiles.ts";
 import { failedFile, type FileResult, type TestStatus } from "./results.ts";
 import { WorkerPool } from "./worker/pool.ts";
 
@@ -35,25 +35,25 @@ export interface RunReport {
   readonly totalMs: number;
 }
 
+/** Each process loads the test libraries and the environment, so few files need few processes. */
+const FILES_PER_WORKER = 7;
+
 /** Leaves two cores for the other steps, which run at the same time. */
-const defaultWorkerCount = () => Math.max(1, os.availableParallelism() - 2);
+const workerCount = (fileCount: number) =>
+  Math.max(1, Math.min(os.availableParallelism() - 2, Math.ceil(fileCount / FILES_PER_WORKER)));
 
 /** Runs every test file of the project, on several processes, after one compile. */
 export async function runTests({
   root,
   configFile,
   filter = [],
-  workers = defaultWorkerCount(),
+  workers,
   cache = cacheDirectory(root),
   confirm = true,
   fileTimeoutMs = 120_000,
 }: RunOptions): Promise<RunReport> {
   const startedAt = performance.now();
   const plan = readPlan(cache);
-  // The processes start first, because they get ready while this one compiles.
-  using pool = new WorkerPool(workers);
-  const preparing = pool.prepare(root, plan.statementPaths);
-
   const esbuild = loadEsbuild(root);
   const config = await loadConfig(root, esbuild, configFile);
   const { workerdOnly } = readSettings(root);
@@ -61,31 +61,43 @@ export async function runTests({
     ({ name }) => filter.length === 0 || filter.some((text) => name.includes(text)),
   );
   if (files.length === 0) throw new ProjectError("no test files found");
-  const own = files.filter(({ needsVitest }) => !(confirm && needsVitest));
-  const names = own.map(({ name }) => name);
-  const vitestNames = files.filter((file) => !own.includes(file)).map(({ name }) => name);
+  const isForVitest = ({ name, needsVitest, hash }: TestFile) =>
+    confirm && (needsVitest || plan.vitestFiles[name] === hash);
+  const own = files.filter((file) => !isForVitest(file));
+  const vitestNames = files.filter(isForVitest).map(({ name }) => name);
   // Vitest works on these files while this tool compiles and runs the others.
   const delegated = runWithVitest(root, configFile, vitestNames);
+  // The processes get ready while this one compiles.
+  using pool = new WorkerPool(workers ?? workerCount(own.length));
+  const preparing = pool.prepare(root, plan.statementPaths);
   const warming = preparing.then(() => pool.warm(root, own));
-  const { code } = await bundle(root, config, esbuild, names);
+  const { code } = await bundle(root, config, esbuild, own);
   const states = await preparing;
   await warming;
   const buildMs = performance.now() - startedAt;
 
   const ordered = orderByDuration(own, plan);
   const { results, usedPaths } = await pool.run(root, config, code, states, ordered, fileTimeoutMs);
-  if (filter.length === 0) writePlan(cache, results, usedPaths);
 
   let reported: readonly FileResult[] = results;
   if (reported.some(hasFailure)) {
     // The source map costs time, so it is made only when there is a failure to locate.
-    const { sourceMap } = await bundle(root, config, esbuild, names, { sourceMap: true });
+    const { sourceMap } = await bundle(root, config, esbuild, own, { sourceMap: true });
     if (sourceMap) reported = locateFailures(reported, createLocator(root, sourceMap));
   }
   const deferrals = workerdOnly.filter(({ file }) => files.some(({ name }) => name === file));
   const complete = [...reported, ...completeResults(vitestNames, await delegated)].toSorted(byFile);
   const { results: deferred, stale } = applyDeferrals(complete, deferrals);
   const final = confirm ? await confirmFailures(root, configFile, deferred) : deferred;
+  if (filter.length === 0) {
+    // A file that failed here and passed in vitest starts in vitest next time, beside the others.
+    const passedInVitest = new Set(
+      final.filter((result) => result.runner === "vitest" && !hasFailure(result)).map(fileOf),
+    );
+    const vitestFiles = files.filter(({ name }) => passedInVitest.has(name));
+    const hashes = Object.fromEntries(vitestFiles.map(({ name, hash }) => [name, hash]));
+    writePlan(cache, results, usedPaths, hashes);
+  }
   const counts = countStatuses(final);
   return {
     ok: !final.some(hasFailure),
@@ -116,6 +128,7 @@ async function confirmFailures(
   );
 }
 
+const fileOf = ({ file }: FileResult) => file;
 const byFile = (a: FileResult, b: FileResult) => (a.file < b.file ? -1 : 1);
 
 /** A file that vitest did not report must not disappear from the result. */

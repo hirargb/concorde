@@ -18,9 +18,10 @@ export function createTestFileRun(
   config: Pick<ProjectConfig, "testTimeout" | "hookTimeout" | "mocks">,
   isolation: Isolation,
   snapshots: Snapshots,
+  resetModules: () => void,
 ): TestFileRun {
   const collector = new Collector(config, titles);
-  const { vi, beforeTest, dispose } = createVi(spies, collector);
+  const { vi, beforeTest, dispose } = createVi(spies, collector, resetModules);
   const executor = new Executor(expect, isolation, (test) => {
     snapshots.startTest(test);
     beforeTest(config.mocks);
