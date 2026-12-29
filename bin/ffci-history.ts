@@ -17,7 +17,7 @@ function printRuns(entries: readonly HistoryEntry[], count: number): void {
         ? `${Object.keys(entry.files).length} files ran, ${entry.failed.length} failures`
         : entry.steps.map(({ name, durationMs }) => `${name} ${seconds(durationMs)}s`).join(", ");
     const version = code ? `${code.branch} ${code.commit.slice(0, 9)}` : "no git";
-    const time = at.slice(0, 16).replace("T", " ");
+    const time = `${at.slice(0, 16).replace("T", " ")} UTC`;
     console.log(`${time} ${ok ? "PASS" : "FAIL"} ${seconds(durationMs)}s  ${version}  ${what}`);
   }
 }
