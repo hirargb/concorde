@@ -1,13 +1,15 @@
 # Run GitHub jobs on your own server
 
 Each job gets a new virtual machine, and the machine is deleted when the job ends.
-You change one line in your workflow.
+You change one line in your workflow. The language and the tools of your project
+don't matter.
 
 **It's early.** One real GitHub job has run through it, on a stand-in host without
 virtual machines. Try it on a private repository first.
 
 ## What you need
 
+- The `concorde` program. [Building it](build-cache.md#build-it) takes one command.
 - A [sandbox host](#the-sandbox-host): the program on your server that makes the
   virtual machines. Concorde doesn't include one yet.
 - A GitHub token that can manage the runners of your repository. A fine-grained
@@ -26,7 +28,7 @@ Write `runners.json`:
 Set `FFCI_GITHUB_TOKEN` and `FFCI_SANDBOX_TOKEN`, then run:
 
 ```sh
-node --no-warnings concorde/apps/runners/src/ffci-runners.ts runners.json
+concorde runners runners.json
 ```
 
 Look for `waits for a job`. Two machines are now ready before anyone pushes.
@@ -53,7 +55,7 @@ Ctrl+C stops the program, and running jobs go on. Start it again and it picks th
 up. To delete every machine, even one with a job:
 
 ```sh
-node --no-warnings concorde/apps/runners/src/ffci-runners.ts runners.json --remove
+concorde runners runners.json --remove
 ```
 
 ## Settings
@@ -89,7 +91,7 @@ and delete them:
 ```sh
 cd concorde
 export FFCI_SANDBOX_URL=http://127.0.0.1:7070 FFCI_SANDBOX_TOKEN=<token>
-node --no-warnings --test apps/runners/src/sandboxHost.test.ts
+cargo test --locked -p runners --test sandbox -- --include-ignored
 ```
 
 They also check that a machine can run Docker, and that it can't reach your private

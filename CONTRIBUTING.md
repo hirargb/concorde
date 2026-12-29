@@ -27,6 +27,7 @@ runner, open an issue first, so you don't build something we can't take.
 - Say what was wrong, what you ran and what you saw.
 - Add a test if the bug could come back without anyone noticing.
 - If it's about speed, show times from before and after, taken in turns.
-- Don't add packages. Concorde has none, and we want to keep it that way.
+- Don't add packages. The TypeScript code has none, and the few Rust crates are there
+  because we'd get HTTP wrong on our own.
 
 The code rules are in [AGENTS.md](AGENTS.md), and CI checks most of them.

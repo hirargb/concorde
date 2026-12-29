@@ -1,5 +1,24 @@
 # Development
 
+There are two parts. The programs that run on a server are Rust, in `crates/`. What
+runs next to your tests is TypeScript, because vitest and your tests live in Node.
+
+## Check the Rust part
+
+You need [rustup](https://rustup.rs). It reads the right version from
+`rust-toolchain.toml`.
+
+```sh
+cargo fmt --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace
+```
+
+Four tests are ignored. One is a helper, and three need
+[a real sandbox host](../user/job-machines.md#the-sandbox-host).
+
+## Check the TypeScript part
+
 You need Node 26. There's no install and no build, so this works right after you
 clone:
 

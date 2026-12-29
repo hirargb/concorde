@@ -1,22 +1,35 @@
 <h1 align="center">Concorde</h1>
 
 <p align="center">
-  <b>1,617 tests in under 4 seconds.</b><br>
-  They took 206 with vitest. 1,616 results are the same, and one test still needs the real runtime.
+  <b>Faster CI on your own machines.</b><br>
+  For any project on GitHub, in any language.
 </p>
 
 <p align="center">
+  <a href="#whats-in-it">What's in it</a> ·
   <a href="#quickstart">Quickstart</a> ·
-  <a href="#what-its-for">What it's for</a> ·
   <a href="#benchmarks">Benchmarks</a> ·
   <a href="#commands">Commands</a> ·
   <a href="#good-to-know">Good to know</a> ·
   <a href="docs/README.md">Docs</a>
 </p>
 
+## What's in it
+
+Four parts. Use one or all of them.
+
+| Part | What it does | Works with |
+| --- | --- | --- |
+| [Job machines](docs/user/job-machines.md) | Gives each GitHub job a new machine on your server | Any workflow |
+| [Build cache](docs/user/build-cache.md) | Reuses builds from other machines | Nx, Turborepo and Bazel |
+| [CI steps](docs/user/ci-steps.md) | Runs your steps side by side and skips the ones whose files didn't change | Any command |
+| [Test runner](#quickstart) | Runs your vitest suite much faster | vitest 3, 4 and 5 |
+
+The first two are a single Rust program of about 1 MB. The other two run in Node, next to your code.
+
 ## Quickstart
 
-You need Node 26 and a project with a vitest config.
+The test runner is the quickest to try. You need Node 26 and a project with a vitest config.
 
 ```sh
 git clone https://github.com/hirargb/concorde
@@ -34,16 +47,17 @@ That's all. There's nothing to install or build. Concorde reads your vitest conf
 
 On Vite 8, set `FFCI_ESBUILD` to the folder of an esbuild package first. Vite stopped shipping it.
 
-## What it's for
+## What the test runner is good at
 
 - **Slow Cloudflare Workers tests.** D1, KV, R2, queues and Durable Objects run in memory. A 3.5 second sleep takes about a millisecond.
 - **Big Node and React suites.** Your code compiles once for the whole run.
 - **Quick checks while you work.** `--changed` runs only the tests your edit can break.
-- **CI.** Types, tests and build run side by side. If a step's files didn't change, it's skipped.
 - **Flaky tests.** It remembers past runs and names the tests that pass and fail on the same code.
 - **AI agents.** Claude Code can run your tests and search old logs through the MCP server.
 
 ## Benchmarks
+
+These are for the test runner. In the first project, 1,616 results are the same as in vitest, and one test still needs the real runtime.
 
 | | Tests | vitest | Concorde | |
 | --- | ---: | ---: | ---: | --- |
@@ -81,12 +95,12 @@ When a file fails, it runs again in real vitest, and vitest's answer is the one 
 claude mcp add concorde -- node --no-warnings /path/to/concorde/apps/mcp/src/ffci-mcp.ts /path/to/your-project
 ```
 
-There's also a small [remote cache](docs/user/build-cache.md) for Nx, Turborepo and Bazel.
-
 ## Good to know
 
 It's new, and it has gaps:
 
+- **Job machines need a sandbox host**, the program that makes virtual machines. Concorde doesn't include one yet.
+- **The build cache** follows each tool's published interface, but we haven't run it with the tools themselves.
 - **Worker tests run in Node**, not in Cloudflare's own runtime. Keep one real vitest run before you deploy.
 - **Service bindings, workflows and WebSockets** don't work yet. [What does](docs/user/cloudflare-workers.md).
 - **Files that use `vi.mock`** go straight to vitest, so they don't get faster.

@@ -1,4 +1,4 @@
-# The project has no packages. GitHub's own actions in the workflows are the only thing to update.
+# GitHub's own actions in the workflows, and the few crates of the Rust programs.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -13,3 +13,14 @@ updates:
         patterns: ["*"]
     commit-message:
       prefix: ci
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14
+    groups:
+      crates:
+        patterns: ["*"]
+    commit-message:
+      prefix: build

@@ -1,0 +1,19 @@
+[package]
+name = "concorde"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+cache-server.workspace = true
+runners.workspace = true
+shared.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+testkit.workspace = true
