@@ -1,8 +1,7 @@
 # insanely-fast-ci
 
 Runs a full vitest suite on one warm machine with one compile. It supports Cloudflare Workers (D1, R2) and plain vitest projects (Node,
-jsdom, React), with vitest 3, 4 and 5. No test is skipped and no result is reused from an earlier run. The project has no packages of its
-own.
+jsdom, React), with vitest 3, 4 and 5. A normal run executes every test and reuses no result. The project has no packages of its own.
 
 ## How it is fast
 
@@ -28,11 +27,28 @@ Points 2 to 5 and 7 are for Workers. A plain vitest project gets the one compile
 - The output names each file that vitest checked.
 - A config option or a plugin that this tool does not know stops the run. Nothing is ignored silently.
 
+## Only the tests that a change affects
+
+`--changed` leaves out a test file that passed before and that no change since then affects. V8 reports which functions each file ran.
+The file runs again when the text of one of these functions changed, or a file or a Worker variable that it read, its snapshots, the
+configuration, the lockfile or the version of Node. `--why` prints the reason for each file that runs.
+
+- A change inside a function affects the files that ran the function. A change at the top of a module affects every file that uses the
+  module. A new database migration affects every file that applies the migrations.
+- A file always runs when its inputs cannot be known: it starts a process, uses the network modules of Node, or writes files. The files
+  that vitest runs always run too.
+- The output names how many files did not run. Their last results are in the report, marked with `isReused`.
+- What the tool cannot see: a result that depends on the date, or on a server that `fetch` reaches.
+- **Use it for a quick answer on a branch, and a normal run before a merge.**
+
+Following the functions costs time, so a run in which every file is affected is slower than a normal run.
+
 ## Commands
 
     node bin/ffci.ts <project>                      all steps of <project>/ffci.json, in parallel
     node bin/ffci-test.ts --root <project> [name]   only the tests, or only the files that match a name
     node bin/ffci-test.ts --config <file> ...       with another vitest config
+    node bin/ffci-test.ts --changed --why ...       only the tests that a change affects, with the reasons
     node bin/ffci-compare.ts fast.json vitest*.json compare with vitest's JSON reports, test by test
 
 Needs Node 26, which runs the TypeScript files directly. There is no build. The tested project must have its `node_modules`.
@@ -41,6 +57,7 @@ Needs Node 26, which runs the TypeScript files directly. There is no build. The 
 
 - `src/runTests.ts` runs the tests of a project, and `src/pipeline.ts` runs the steps of `ffci.json`.
 - `src/project/` reads the project: its settings, its configuration and the compile.
+- `src/selection/` finds the tests that a change affects.
 - `src/worker/` is the process that runs test files, and the pool that starts it.
 - `src/platforms/` is what a test file runs on: the Workers platform, or Node with a vitest environment.
 - `src/vitest/` collects and executes the tests of one file. `src/confirm.ts` runs vitest itself.

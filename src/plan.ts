@@ -27,7 +27,7 @@ interface SavedPlan extends Plan {
   readonly version: string;
 }
 
-const NO_PLAN: Plan = { durationsMs: {}, statementPaths: [], vitestFiles: {} };
+export const NO_PLAN: Plan = { durationsMs: {}, statementPaths: [], vitestFiles: {} };
 
 const planFile = (directory: string) => path.join(directory, "plan.json");
 
@@ -50,18 +50,24 @@ export function readPlan(directory: string): Plan {
   }
 }
 
+/** A run that left files out gives the previous plan too, so that it does not forget them. */
 export function writePlan(
   directory: string,
+  previous: Plan,
   results: readonly FileResult[],
   usedPaths: readonly UsedPath[],
   vitestFiles: Plan["vitestFiles"],
 ): void {
   const plan: SavedPlan = {
     version: TOOL_VERSION,
-    durationsMs: Object.fromEntries(
-      results.map(({ file, durationMs }) => [file, Math.round(durationMs)]),
-    ),
-    statementPaths: selectSharedPaths(usedPaths),
+    durationsMs: {
+      ...previous.durationsMs,
+      ...Object.fromEntries(results.map(({ file, durationMs }) => [file, Math.round(durationMs)])),
+    },
+    statementPaths: selectSharedPaths([
+      ...previous.statementPaths.map((statements) => ({ statements, uses: 2 })),
+      ...usedPaths,
+    ]),
     vitestFiles,
   };
   try {

@@ -33,6 +33,8 @@ await runCommand(async () => {
       workers: { type: "string" },
       json: { type: "string" },
       "no-confirm": { type: "boolean", default: false },
+      changed: { type: "boolean", default: false },
+      why: { type: "boolean", default: false },
     },
   });
   const root = path.resolve(values.root);
@@ -42,6 +44,7 @@ await runCommand(async () => {
   const report = await runTests({
     root,
     confirm: !values["no-confirm"],
+    changed: values.changed,
     filter: positionals,
     ...(values.config !== undefined && { configFile: values.config }),
     ...(values.workers !== undefined && { workers: Number(values.workers) }),
@@ -51,6 +54,18 @@ await runCommand(async () => {
   report.files.forEach(printFile);
   for (const { file, test } of report.staleDeferrals) {
     console.log(`NOTE this test passes here now, remove it from workerdOnly: ${file} > ${test}`);
+  }
+  if (report.selectionProblem) {
+    console.log(
+      `NOTE every file ran, because the changes are not known: ${report.selectionProblem}`,
+    );
+  }
+  if (values.why) {
+    for (const [file, reason] of report.reasons) console.log(`RAN ${file}: ${reason}`);
+  }
+  const reused = report.files.filter(({ isReused }) => isReused).length;
+  if (reused > 0) {
+    console.log(`${reused} files did not run: they passed before, and no change affects them.`);
   }
   const { passed, failed, skipped, deferred } = report.counts;
   console.log(

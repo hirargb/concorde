@@ -18,10 +18,13 @@ import {
 import type { ProjectConfig } from "../project/config.ts";
 import type { TestFile } from "../project/testFiles.ts";
 import type { FileResult, TestResult } from "../results.ts";
+import { FunctionCoverage } from "../selection/coverage.ts";
+import { InputTracker } from "../selection/inputs.ts";
+import type { Trace } from "../selection/records.ts";
 import { realTime } from "../virtualClock.ts";
 import { createTestFileRun, type TestFileRun } from "../vitest/index.ts";
 import type { TestLibraries } from "../vitest/libraries.ts";
-import { Snapshots } from "../vitest/snapshots.ts";
+import { snapshotFile, Snapshots } from "../vitest/snapshots.ts";
 import { ConsoleCapture } from "./consoleCapture.ts";
 
 type LoadModule = () => Promise<unknown>;
@@ -70,6 +73,8 @@ export class TestFileRunner {
   readonly #require: NodeJS.Require;
   readonly #rawTexts = new Map<string, string>();
   readonly #unhandled: unknown[] = [];
+  readonly #coverage: FunctionCoverage | null;
+  readonly #inputs: InputTracker | null;
 
   constructor(
     root: string,
@@ -77,6 +82,7 @@ export class TestFileRunner {
     libraries: TestLibraries,
     history: History,
     code: string,
+    trace: boolean,
   ) {
     this.#root = root;
     this.#config = config;
@@ -84,7 +90,10 @@ export class TestFileRunner {
     this.#snapshots = new Snapshots(libraries);
     this.#require = createRequire(path.join(root, "package.json"));
     const start = `"use strict"; var ${MODULE_NAMES.join(", ")};`;
-    const wrapped = `(async function (${BUNDLE_PARAMETERS.join(", ")}) {${start}${code}\n})`;
+    const header = `(async function (${BUNDLE_PARAMETERS.join(", ")}) {${start}`;
+    this.#coverage = trace ? new FunctionCoverage(BUNDLE_NAME, header.length) : null;
+    this.#inputs = trace ? new InputTracker() : null;
+    const wrapped = `${header}${code}\n})`;
     this.#evaluateBundle = new vm.Script(wrapped, { filename: BUNDLE_NAME }).runInThisContext();
     process.on("unhandledRejection", (error) => this.#unhandled.push(error));
     process.on("uncaughtException", (error) => this.#unhandled.push(error));
@@ -118,7 +127,7 @@ export class TestFileRunner {
       if (!bundle.main) throw new Error("this project has no main file");
       return bundle.main();
     };
-    const scope = await this.#platform.open(environment, loadMain);
+    const scope = await this.#platform.open(environment, loadMain, this.#inputs);
     const output = new ConsoleCapture();
     const testRun = createTestFileRun(
       this.#libraries,
@@ -130,6 +139,7 @@ export class TestFileRunner {
       },
     );
     await this.#snapshots.open(path.join(this.#root, name));
+    this.#inputs?.addFile(snapshotFile(path.join(this.#root, name)));
 
     let tests: readonly TestResult[] = [];
     const errors: string[] = [];
@@ -171,20 +181,28 @@ export class TestFileRunner {
     };
   }
 
+  /** What the last test file ran and read. */
+  takeTrace(): Trace | null {
+    if (!this.#coverage || !this.#inputs) return null;
+    return { ranges: this.#coverage.take(), inputs: this.#inputs.take() };
+  }
+
   #createRequire(scope: FileScope, { api }: TestFileRun) {
     return (id: string): unknown => {
       if (id === "vitest") return api;
-      const module = scope.modules.get(id);
-      if (module) return module;
+      const provided = scope.modules.get(id);
+      if (provided) return provided;
       if (id.startsWith(RAW_PREFIX)) return this.#readRaw(id.slice(RAW_PREFIX.length));
       if (id.startsWith(MISSING_PREFIX)) {
         throw new Error(`Cannot find module '${id.slice(MISSING_PREFIX.length)}'`);
       }
-      return this.#require(id);
+      const module: unknown = this.#require(id);
+      return this.#inputs ? this.#inputs.wrap(id, module) : module;
     };
   }
 
   #readRaw(file: string): string {
+    this.#inputs?.addFile(file);
     const known = this.#rawTexts.get(file);
     if (known !== undefined) return known;
     const text = fs.readFileSync(file, "utf8");

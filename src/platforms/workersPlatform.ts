@@ -3,6 +3,7 @@ import type { History } from "../d1/history.ts";
 import type { IsolatedStore } from "../isolatedStore.ts";
 import type { WorkerConfig } from "../project/workerConfig.ts";
 import { R2Bucket } from "../r2.ts";
+import type { InputTracker } from "../selection/inputs.ts";
 import { VirtualClock } from "../virtualClock.ts";
 import { createCloudflareTest } from "./cloudflareTest.ts";
 import { rememberGlobals } from "./globals.ts";
@@ -24,7 +25,11 @@ export class WorkersPlatform implements Platform {
     this.#restoreGlobals = rememberGlobals();
   }
 
-  async open(_environment: string, loadMain: () => Promise<unknown>): Promise<FileScope> {
+  async open(
+    _environment: string,
+    loadMain: () => Promise<unknown>,
+    inputs: InputTracker | null,
+  ): Promise<FileScope> {
     const { vars, d1Bindings, r2Bindings, isolatedStorage } = this.#config;
     // Two writes never share a millisecond on D1, because each one is a round trip.
     const onWrite = () => this.#clock.advance(1);
@@ -34,7 +39,8 @@ export class WorkersPlatform implements Platform {
     }
     for (const binding of r2Bindings) stores.set(binding, new R2Bucket());
 
-    const env = { ...vars, ...Object.fromEntries(stores) };
+    const bindings = { ...vars, ...Object.fromEntries(stores) };
+    const env = inputs ? inputs.wrapVariables(bindings) : bindings;
     return {
       isolation: isolatedStorage ? isolate([...stores.values()]) : NO_ISOLATION,
       modules: new Map([["cloudflare:test", createCloudflareTest(env, loadMain)]]),

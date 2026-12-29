@@ -66,6 +66,7 @@ export interface Esbuild {
     readonly [option: string]: unknown;
   }): Promise<{
     readonly outputFiles: readonly { readonly path: string; readonly text: string }[];
+    readonly metafile: { readonly inputs: Readonly<Record<string, unknown>> };
   }>;
 }
 
