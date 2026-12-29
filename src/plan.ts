@@ -4,6 +4,11 @@ import * as path from "node:path";
 import type { UsedPath } from "./d1/history.ts";
 import type { FileResult } from "./results.ts";
 
+/** A new version of this tool may run files that the old one could not. */
+export const { version: TOOL_VERSION }: { version: string } = JSON.parse(
+  fs.readFileSync(path.join(import.meta.dirname, "../package.json"), "utf8"),
+);
+
 const MAX_PATHS = 16;
 
 /**
@@ -14,9 +19,15 @@ export interface Plan {
   readonly durationsMs: Readonly<Record<string, number>>;
   /** The migrations that several test files start with, as lists of statements. */
   readonly statementPaths: readonly (readonly string[])[];
+  /** The files that failed here and passed in vitest, with the hash of their text at that time. */
+  readonly vitestFiles: Readonly<Record<string, string>>;
 }
 
-const NO_PLAN: Plan = { durationsMs: {}, statementPaths: [] };
+interface SavedPlan extends Plan {
+  readonly version: string;
+}
+
+const NO_PLAN: Plan = { durationsMs: {}, statementPaths: [], vitestFiles: {} };
 
 const planFile = (directory: string) => path.join(directory, "plan.json");
 
@@ -25,11 +36,15 @@ const isStatementPath = (value: unknown): value is string[] =>
 
 export function readPlan(directory: string): Plan {
   try {
-    const plan: Partial<Plan> | null = JSON.parse(fs.readFileSync(planFile(directory), "utf8"));
-    const { durationsMs, statementPaths } = plan ?? {};
+    const plan: Partial<SavedPlan> | null = JSON.parse(
+      fs.readFileSync(planFile(directory), "utf8"),
+    );
+    const { version, durationsMs, statementPaths, vitestFiles } = plan ?? {};
+    if (version !== TOOL_VERSION) return NO_PLAN;
     if (typeof durationsMs !== "object" || durationsMs === null) return NO_PLAN;
     if (!Array.isArray(statementPaths) || !statementPaths.every(isStatementPath)) return NO_PLAN;
-    return { durationsMs, statementPaths };
+    if (typeof vitestFiles !== "object" || vitestFiles === null) return NO_PLAN;
+    return { durationsMs, statementPaths, vitestFiles };
   } catch {
     return NO_PLAN;
   }
@@ -39,12 +54,15 @@ export function writePlan(
   directory: string,
   results: readonly FileResult[],
   usedPaths: readonly UsedPath[],
+  vitestFiles: Plan["vitestFiles"],
 ): void {
-  const plan: Plan = {
+  const plan: SavedPlan = {
+    version: TOOL_VERSION,
     durationsMs: Object.fromEntries(
       results.map(({ file, durationMs }) => [file, Math.round(durationMs)]),
     ),
     statementPaths: selectSharedPaths(usedPaths),
+    vitestFiles,
   };
   try {
     fs.mkdirSync(directory, { recursive: true });

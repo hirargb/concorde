@@ -1,16 +1,22 @@
+import { hash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 
 import { ProjectError } from "../errors.ts";
 import { requireFromVitest } from "../projectRequire.ts";
 import type { ProjectConfig } from "./config.ts";
+import { findReloads, needsVitest } from "./moduleReloads.ts";
 
 export interface TestFile {
   /** Relative to the root of the project. */
   readonly name: string;
   readonly environment: string;
-  /** The file replaces or reloads modules. That is not possible inside one script. */
+  /** The file replaces modules. That is not possible inside one script. */
   readonly needsVitest: boolean;
+  /** The modules that the file imports again after vi.resetModules(). */
+  readonly reloads: readonly string[];
+  /** Changes when the text of the file changes. */
+  readonly hash: string;
 }
 
 interface Tinyglobby {
@@ -25,8 +31,6 @@ interface Tinyglobby {
   ): string[];
 }
 
-const MODULE_CONTROL =
-  /\b(?:vi|vitest)\s*\.\s*(?:mock|doMock|unmock|doUnmock|hoisted|importActual|importMock|resetModules)\b/;
 const ENVIRONMENT_COMMENT = /@(?:vitest|jest)-environment\s+([\w-]+)/;
 const ENVIRONMENT_OPTIONS_COMMENT = /@(?:vitest|jest)-environment-options\s/;
 
@@ -49,7 +53,9 @@ export function findTestFiles(root: string, config: ProjectConfig): TestFile[] {
       return {
         name,
         environment: environmentOf(file, source, config),
-        needsVitest: MODULE_CONTROL.test(source),
+        needsVitest: needsVitest(source),
+        reloads: findReloads(source),
+        hash: hash("sha1", source),
       };
     });
 }

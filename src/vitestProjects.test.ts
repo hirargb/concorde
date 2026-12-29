@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
+import * as fs from "node:fs";
+import * as path from "node:path";
 import { describe, test } from "node:test";
 
 import { createVitestProject, needsLibraries, needsReact } from "../testkit/project.ts";
 import { runWithVitest } from "./confirm.ts";
+import { readPlan } from "./plan.ts";
 import type { FileResult } from "./results.ts";
 import { type RunOptions, runTests } from "./runTests.ts";
 
@@ -81,6 +84,26 @@ exports[\`wrong stored 1\`] = \`
 ]
 \`;
 `,
+  "src/counter.ts": `let count = 0; export const next = () => ++count;`,
+  "test/reload.test.ts": `
+    import { beforeEach, describe, expect, it, vi } from "vitest";
+    import { next } from "../src/counter";
+    it("shares the module before a reset", async () => {
+      next();
+      expect((await import("../src/counter")).next()).toBe(2);
+    });
+    describe("after a reset", () => {
+      beforeEach(() => { vi.resetModules(); });
+      it("is new", async () => expect((await import("../src/counter")).next()).toBe(1));
+      it("is new again, and then stays", async () => {
+        const first = await import("../src/counter");
+        first.next();
+        expect((await import("../src/counter")).next()).toBe(2);
+        expect(next()).toBe(3);
+      });
+      it("is not the old one", async () => expect((await import("../src/counter")).next()).toBe(9));
+    });
+  `,
   "test/time.test.ts": `
     import { afterEach, expect, it, vi } from "vitest";
     afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
@@ -224,6 +247,41 @@ describe("vitest decides what this tool cannot", needsLibraries, () => {
         ["test/plain.test.ts", "ffci"],
       ],
     );
+  });
+
+  test("a file that only vitest can run starts there next time, until it changes", async (t) => {
+    const spec = `
+      import { expect, it } from "vitest";
+      it("needs the worker of vitest", () => expect(globalThis.__vitest_worker__).toBeDefined());
+    `;
+    const root = createVitestProject(t, {
+      ...FILES,
+      "test/special.test.ts": spec,
+    });
+    const cache = path.join(root, "cache");
+    const vitestFiles = () =>
+      JSON.parse(fs.readFileSync(path.join(cache, "plan.json"), "utf8")).vitestFiles;
+    assert.equal((await run(root, { confirm: true, cache })).ok, true);
+    const { "test/special.test.ts": hash } = vitestFiles();
+    assert.ok(hash);
+    assert.equal((await run(root, { confirm: true, cache })).ok, true);
+    assert.equal(vitestFiles()["test/special.test.ts"], hash);
+
+    // A plan of another version of this tool counts for nothing.
+    const planFile = path.join(cache, "plan.json");
+    const plan = JSON.parse(fs.readFileSync(planFile, "utf8"));
+    const wrong = { ...plan, version: "old", vitestFiles: { "test/plain.test.ts": "any" } };
+    assert.equal(readPlan(cache).vitestFiles["test/special.test.ts"], hash);
+    fs.writeFileSync(planFile, JSON.stringify(wrong));
+    assert.deepEqual(readPlan(cache).vitestFiles, {});
+    fs.writeFileSync(planFile, JSON.stringify(plan));
+
+    const file = path.join(root, "test/special.test.ts");
+    fs.writeFileSync(file, `import { it } from "vitest"; it("is plain now", () => {});`);
+    const report = await run(root, { confirm: true, cache });
+    const special = report.files.find((result) => result.file === "test/special.test.ts");
+    assert.equal(special?.runner, "ffci");
+    assert.equal(vitestFiles()["test/special.test.ts"], undefined);
   });
 
   test("a real failure stays a failure, in both runners", async (t) => {

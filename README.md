@@ -22,7 +22,8 @@ Points 2 to 5 and 7 are for Workers. A plain vitest project gets the one compile
 
 ## Vitest has the last word
 
-- A file that replaces or reloads modules (`vi.mock`, `vi.resetModules` and similar) runs in vitest, at the same time as the others.
+- A file that replaces modules (`vi.mock` and similar) runs in vitest, at the same time as the others. `vi.resetModules` works here.
+- A file that failed here and passed in vitest starts in vitest next time, until its text or this tool changes.
 - A file that fails here runs again in vitest, and that result counts. `--no-confirm` turns this off.
 - The output names each file that vitest checked.
 - A config option or a plugin that this tool does not know stops the run. Nothing is ignored silently.

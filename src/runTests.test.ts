@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { describe, test } from "node:test";
 
 import { createProject, FIRST_SPEC_LINE, needsLibraries } from "../testkit/project.ts";
+import { TOOL_VERSION } from "./plan.ts";
 import { type RunOptions, type RunReport, runTests } from "./runTests.ts";
 
 const run = (root: string, options: Partial<RunOptions> = {}) =>
@@ -257,8 +258,8 @@ test(
       "",
       "null",
       `{ "files": {}, "paths": [{ "id": "x" }] }`,
-      `{ "durationsMs": {}, "statementPaths": [{ "id": "x" }] }`,
-      `{ "durationsMs": { "test/a.spec.ts": null }, "statementPaths": [["NOT SQL", "CREATE TABLE t (x, y)"]] }`,
+      `{ "version": "${TOOL_VERSION}", "durationsMs": {}, "statementPaths": [{ "id": "x" }], "vitestFiles": {} }`,
+      `{ "version": "${TOOL_VERSION}", "durationsMs": { "test/a.spec.ts": null }, "statementPaths": [["NOT SQL", "CREATE TABLE t (x, y)"]], "vitestFiles": {} }`,
     ];
     for (const plan of plans) {
       fs.writeFileSync(path.join(cache, "plan.json"), plan);

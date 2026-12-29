@@ -31,6 +31,9 @@ interface BundleExports {
   main: LoadModule | null;
   setupFiles: readonly LoadModule[];
   files: Readonly<Record<string, LoadModule>>;
+  /** The modules that test files import again after vi.resetModules(), by key. */
+  reloads: Readonly<Record<string, LoadModule>>;
+  readonly reload: (key: string) => Promise<unknown>;
 }
 
 type BundleFunction = (require: (id: string) => unknown, exports: BundleExports) => Promise<void>;
@@ -92,7 +95,25 @@ export class TestFileRunner {
 
   async run({ name, environment }: TestFile): Promise<FileResult> {
     const startedAt = realTime.now();
-    const bundle: BundleExports = { main: null, setupFiles: [], files: {} };
+    const createExports = (): BundleExports => ({
+      main: null,
+      setupFiles: [],
+      files: {},
+      reloads: {},
+      reload,
+    });
+    const evaluate = async (target: BundleExports) => {
+      await this.#evaluateBundle(this.#createRequire(scope, testRun), target);
+      return target;
+    };
+    let latest: Promise<BundleExports> | null = null;
+    const reload = async (key: string) => {
+      latest ??= evaluate(createExports());
+      const load = (await latest).reloads[key];
+      if (!load) throw new Error(`the bundle does not have ${key}`);
+      return load();
+    };
+    const bundle = createExports();
     const loadMain = async () => {
       if (!bundle.main) throw new Error("this project has no main file");
       return bundle.main();
@@ -104,6 +125,9 @@ export class TestFileRunner {
       this.#config,
       scope.isolation,
       this.#snapshots,
+      () => {
+        latest = null;
+      },
     );
     await this.#snapshots.open(path.join(this.#root, name));
 
@@ -113,7 +137,8 @@ export class TestFileRunner {
       if (this.#config.globals) {
         for (const global of GLOBAL_NAMES) Reflect.set(globalThis, global, testRun.api[global]);
       }
-      await this.#evaluateBundle(this.#createRequire(scope, testRun), bundle);
+      latest = evaluate(bundle);
+      await latest;
       const { results, suiteErrors } = await testRun.run(async () => {
         for (const load of bundle.setupFiles) await load();
         const load = bundle.files[name];
