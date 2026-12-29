@@ -1,5 +1,5 @@
 # Only GitHub's own actions, pinned by commit. This project has no packages, so nothing is installed. The tests that need
-# vitest and esbuild are skipped here and run on a machine that has them (FFCI_LIBS, see README).
+# vitest and esbuild are skipped here and run on a machine that has them (FFCI_LIBS, see docs/operations/00_development.md).
 name: CI
 on:
   push:
@@ -18,4 +18,5 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26.13.1'
-      - run: node --no-warnings --test 'src/**/*.test.ts' 'bin/*.test.ts'
+      - run: node --no-warnings scripts/check-conventions.ts
+      - run: node --no-warnings --test 'apps/**/*.test.ts' 'packages/**/*.test.ts' 'scripts/**/*.test.ts'
