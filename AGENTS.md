@@ -1,20 +1,23 @@
 # Concorde
 
-Concorde runs the vitest suite a project already has, much faster. It compiles once, keeps its processes warm and simulates
-Cloudflare Workers in memory. [How it works](docs/internals/01_architecture.md) has the ideas.
+Concorde makes CI faster on machines that you own, for any project. It has machines for GitHub jobs, a build cache, a runner for CI
+steps and a fast runner for vitest suites. [How it works](docs/internals/01_architecture.md) has the ideas.
 
 ## What we never give up
 
 1. **Vitest has the last word.** A wrong pass is the worst defect this project can have. If Concorde cannot know that a result is the
    same, the file runs in vitest or the run stops with an error.
 2. **Speed that was measured.** A change that claims to be faster shows alternating runs against the version before it.
-3. **No packages.** Nothing is installed to run, test or build this repository. Vitest, esbuild and V8's coverage tools come from the
-   tested project.
+3. **Almost no packages.** The TypeScript code installs nothing: vitest, esbuild and V8's coverage tools come from the tested project.
+   The Rust code has a few crates for HTTP and JSON, at exact versions. Write small code yourself before you add one.
 
 ## Where code lives
 
-- `apps/cli` has the commands. `apps/mcp` is the server for coding agents. `apps/cache-server` is the build cache.
-  `apps/runners` gives each GitHub job a new machine.
+A program that runs on a server is Rust, in `crates`. Code that runs in Node next to the tests is TypeScript, in `apps` and `packages`.
+
+- `apps/cli` has the commands. `apps/mcp` is the server for coding agents.
+- `crates/concorde` is the program for servers. `crates/cache-server` is the build cache, and `crates/runners` gives each GitHub
+  job a new machine. `crates/shared` and `crates/testkit` are the same idea as in `packages`.
 - `packages/runner` runs the tests of a project: the plan, the processes and the check in vitest.
 - `packages/project` reads the config of a project and compiles it.
 - `packages/vitest-runtime` collects and executes the tests of one file.
@@ -36,9 +39,18 @@ barrel files. Only the root has a `package.json`: Node reads the `#` names from 
 - Throw `ProjectError` for a problem in the tested project. The user sees its message without a stack.
 - Never ignore a setting that Concorde does not know. Stop and name it.
 
+In Rust:
+
+- One thread for each thing that waits. Only the cache server is async, because it has many connections.
+- An error is a `String` for the user, unless the code needs to know which one it is.
+- `unsafe` is an error. `expect` is only for what cannot happen, and says why.
+
 ## Verifying
 
 ```sh
+cargo fmt --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace
 node --no-warnings scripts/check-conventions.ts
 node --no-warnings --test 'apps/**/*.test.ts' 'packages/**/*.test.ts' 'scripts/**/*.test.ts'
 ```

@@ -14,7 +14,7 @@ and tell us how to reproduce it. We'll answer there.
 - **The agent server stays in one project.** If an agent can get out of it, or get
   a shell through an argument, that's a security bug.
 - **Each GitHub job gets its own machine.** If a job can reach the next one, or read
-  the tokens of `ffci-runners`, that's a security bug. Keeping a job away from your
+  the tokens of `concorde runners`, that's a security bug. Keeping a job away from your
   network is the work of [your sandbox host](docs/user/job-machines.md#the-sandbox-host).
 - **The cache server needs a token for everything.** If the read token can write,
   if a path leaves the cache folder, or if a finished entry changes, that's a

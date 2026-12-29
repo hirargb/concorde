@@ -1,6 +1,6 @@
 {
   "name": "concorde",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -13,9 +13,7 @@
     "ffci-compare": "apps/cli/src/ffci-compare.ts",
     "ffci-merge": "apps/cli/src/ffci-merge.ts",
     "ffci-history": "apps/cli/src/ffci-history.ts",
-    "ffci-cache": "apps/cache-server/src/ffci-cache.ts",
-    "ffci-mcp": "apps/mcp/src/ffci-mcp.ts",
-    "ffci-runners": "apps/runners/src/ffci-runners.ts"
+    "ffci-mcp": "apps/mcp/src/ffci-mcp.ts"
   },
   "imports": {
     "#coverage/*": "./packages/coverage/src/*.ts",

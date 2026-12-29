@@ -1,4 +1,4 @@
-# Only GitHub's own actions, pinned by commit. This project has no packages, so nothing is installed. The tests that need
+# Only GitHub's own actions, pinned by commit. The TypeScript code has no packages. The tests that need
 # vitest and esbuild are skipped here and run on a machine that has them (FFCI_LIBS, see docs/operations/00_development.md).
 name: CI
 on:
@@ -20,3 +20,14 @@ jobs:
           node-version: '26.13.1'
       - run: node --no-warnings scripts/check-conventions.ts
       - run: node --no-warnings --test 'apps/**/*.test.ts' 'packages/**/*.test.ts' 'scripts/**/*.test.ts'
+  # rustup is on GitHub's machines and reads the version from rust-toolchain.toml. Cargo.lock has the checksum of each crate.
+  rust:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo test --locked --workspace
