@@ -87,7 +87,7 @@ Needs Node 26, which runs the TypeScript files directly. There is no build. The 
 
 Tests of a Worker run in Node, not in `workerd`. Keep the real vitest run as the gate before a deploy. Known differences:
 
-- Bindings other than D1, R2 and plain variables stop the run with an error.
+- Other bindings, such as services, workflows and Hyperdrive, stop the run with an error.
 - `meta.rows_read`, `meta.rows_written`, `meta.duration` and `meta.size_after` are not D1's real numbers.
 - A constraint that is deferred to the end of a transaction is not checked at the end of a batch.
 - A file with no result after 120 s fails (endless loop).
