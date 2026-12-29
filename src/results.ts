@@ -10,6 +10,8 @@ export interface TestResult {
 
 export interface FileResult {
   readonly file: string;
+  /** Vitest runs the files that this tool cannot run or that failed. */
+  readonly runner: "ffci" | "vitest";
   readonly tests: readonly TestResult[];
   /** A problem with the file itself, not with one test. */
   readonly error: string | null;
@@ -20,6 +22,7 @@ export interface FileResult {
 
 export const failedFile = (file: string, error: string): FileResult => ({
   file,
+  runner: "ffci",
   tests: [],
   error,
   durationMs: 0,

@@ -1,28 +1,33 @@
-import type { TestResult } from "../results.ts";
-import type { VirtualClock } from "../virtualClock.ts";
-import { Collector, type Timeouts } from "./collector.ts";
+import type { ProjectConfig } from "../project/config.ts";
+import { Collector } from "./collector.ts";
 import { Executor, type Isolation } from "./executor.ts";
 import type { TestLibraries } from "./libraries.ts";
+import type { Snapshots } from "./snapshots.ts";
 import { createVi } from "./vi.ts";
 
 export interface TestFileRun {
   /** What `import ... from "vitest"` gives to the test file. */
-  readonly api: object;
-  run(load: () => Promise<unknown>): Promise<readonly TestResult[]>;
-  /** Removes the spies and the fixed time that the file left behind. */
+  readonly api: Readonly<Record<string, unknown>>;
+  run(load: () => Promise<unknown>): Promise<Pick<Executor, "results" | "suiteErrors">>;
+  /** Removes the spies, the stubs and the fake time that the file left behind. */
   dispose(): void;
 }
 
 export function createTestFileRun(
-  { expect, spies }: TestLibraries,
-  clock: VirtualClock,
+  { expect, spies, titles, passThrough }: TestLibraries,
+  config: Pick<ProjectConfig, "testTimeout" | "hookTimeout" | "mocks">,
   isolation: Isolation,
-  timeouts: Timeouts,
+  snapshots: Snapshots,
 ): TestFileRun {
-  const collector = new Collector(timeouts);
-  const executor = new Executor(expect, isolation);
-  const vi = createVi(spies, clock, collector);
+  const collector = new Collector(config, titles);
+  const { vi, beforeTest, dispose } = createVi(spies, collector);
+  const executor = new Executor(expect, isolation, (test) => {
+    snapshots.startTest(test);
+    beforeTest(config.mocks);
+  });
+  const viApi = rejectUnknownNames("vi", vi);
   const api = {
+    ...passThrough,
     describe: collector.describe,
     suite: collector.describe,
     it: collector.it,
@@ -34,33 +39,36 @@ export function createTestFileRun(
     onTestFinished: (cleanup: () => unknown) => executor.onTestFinished(cleanup),
     onTestFailed: (cleanup: () => unknown) => executor.onTestFailed(cleanup),
     expect,
-    vi,
-    vitest: vi,
+    vi: viApi,
+    vitest: viApi,
   };
   return {
-    api: rejectUnknownNames(api),
+    api: rejectUnknownNames("vitest", api),
     async run(load) {
       await load();
+      await collector.collect();
       await executor.run(collector.root);
-      return executor.results;
+      return executor;
     },
-    dispose() {
-      vi.restoreAllMocks();
-      vi.useRealTimers();
-      spies.mocks.clear();
-    },
+    dispose,
   };
 }
 
-/** Without this, a test that uses a missing API would get undefined and fail with a poor message. */
-function rejectUnknownNames(api: object): object {
-  const bundlerProbes = new Set<string | symbol>(["__esModule", "default"]);
-  return new Proxy(api, {
-    get(target, name) {
-      if (name in target || typeof name === "symbol" || bundlerProbes.has(name)) {
-        return Reflect.get(target, name);
+/** Names that a bundler, a promise or a printer looks for on every object. */
+const PROBES = new Set(["__esModule", "default", "then", "toJSON", "constructor"]);
+
+/**
+ * Without this, a test that uses a missing API would get undefined and fail with a poor message.
+ * The check is on the prototype, because the bundle copies the properties and keeps the prototype.
+ */
+export function rejectUnknownNames<T extends object>(owner: string, api: T): T {
+  const reject = new Proxy(Object.create(null), {
+    get(_target, name) {
+      if (typeof name === "symbol" || PROBES.has(name) || name in Object.prototype) {
+        return Reflect.get(Object.prototype, name);
       }
-      throw new Error(`vitest.${name} is not supported by ffci`);
+      throw new Error(`${owner}.${name} is not supported by ffci`);
     },
   });
+  return Object.setPrototypeOf(api, reject);
 }

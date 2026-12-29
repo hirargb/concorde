@@ -1,21 +1,27 @@
 import * as os from "node:os";
 
+import { runWithVitest } from "./confirm.ts";
 import { ProjectError } from "./errors.ts";
 import { orderByDuration, readPlan, writePlan } from "./plan.ts";
-import { bundle, findTestFiles } from "./project/bundle.ts";
+import { bundle } from "./project/bundle.ts";
 import { loadConfig } from "./project/config.ts";
 import { loadEsbuild } from "./project/esbuild.ts";
 import { cacheDirectory, type DeferredTest, readSettings } from "./project/settings.ts";
 import { createLocator } from "./project/sourceLocations.ts";
-import type { FileResult, TestStatus } from "./results.ts";
+import { findTestFiles } from "./project/testFiles.ts";
+import { failedFile, type FileResult, type TestStatus } from "./results.ts";
 import { WorkerPool } from "./worker/pool.ts";
 
 export interface RunOptions {
   readonly root: string;
+  /** The vitest config, relative to the root. Without it, the usual names are tried. */
+  readonly configFile?: string;
   /** Runs only the files whose path has one of these texts. */
   readonly filter?: readonly string[];
   readonly workers?: number;
   readonly cache?: string;
+  /** Runs the files that failed again with vitest, and uses that result. On by default. */
+  readonly confirm?: boolean;
   readonly fileTimeoutMs?: number;
 }
 
@@ -35,9 +41,11 @@ const defaultWorkerCount = () => Math.max(1, os.availableParallelism() - 2);
 /** Runs every test file of the project, on several processes, after one compile. */
 export async function runTests({
   root,
+  configFile,
   filter = [],
   workers = defaultWorkerCount(),
   cache = cacheDirectory(root),
+  confirm = true,
   fileTimeoutMs = 120_000,
 }: RunOptions): Promise<RunReport> {
   const startedAt = performance.now();
@@ -47,32 +55,40 @@ export async function runTests({
   const preparing = pool.prepare(root, plan.statementPaths);
 
   const esbuild = loadEsbuild(root);
-  const config = await loadConfig(root, esbuild);
+  const config = await loadConfig(root, esbuild, configFile);
   const { workerdOnly } = readSettings(root);
-  const files = findTestFiles(root, config.include).filter(
-    (file) => filter.length === 0 || filter.some((text) => file.includes(text)),
+  const files = findTestFiles(root, config).filter(
+    ({ name }) => filter.length === 0 || filter.some((text) => name.includes(text)),
   );
   if (files.length === 0) throw new ProjectError("no test files found");
-  const { code } = await bundle(root, config, esbuild, files);
+  const own = files.filter(({ needsVitest }) => !(confirm && needsVitest));
+  const names = own.map(({ name }) => name);
+  const vitestNames = files.filter((file) => !own.includes(file)).map(({ name }) => name);
+  // Vitest works on these files while this tool compiles and runs the others.
+  const delegated = runWithVitest(root, configFile, vitestNames);
+  const warming = preparing.then(() => pool.warm(root, own));
+  const { code } = await bundle(root, config, esbuild, names);
   const states = await preparing;
+  await warming;
   const buildMs = performance.now() - startedAt;
 
-  const ordered = orderByDuration(files, plan);
-  const { results, usedPaths } = await pool.run(config, code, states, ordered, fileTimeoutMs);
+  const ordered = orderByDuration(own, plan);
+  const { results, usedPaths } = await pool.run(root, config, code, states, ordered, fileTimeoutMs);
   if (filter.length === 0) writePlan(cache, results, usedPaths);
 
-  let reported = results.toSorted((a, b) => (a.file < b.file ? -1 : 1));
+  let reported: readonly FileResult[] = results;
   if (reported.some(hasFailure)) {
     // The source map costs time, so it is made only when there is a failure to locate.
-    const { sourceMap } = await bundle(root, config, esbuild, files, { sourceMap: true });
+    const { sourceMap } = await bundle(root, config, esbuild, names, { sourceMap: true });
     if (sourceMap) reported = locateFailures(reported, createLocator(root, sourceMap));
   }
-  const deferrals = workerdOnly.filter(({ file }) => files.includes(file));
-  const { results: final, stale } = applyDeferrals(reported, deferrals);
+  const deferrals = workerdOnly.filter(({ file }) => files.some(({ name }) => name === file));
+  const complete = [...reported, ...completeResults(vitestNames, await delegated)].toSorted(byFile);
+  const { results: deferred, stale } = applyDeferrals(complete, deferrals);
+  const final = confirm ? await confirmFailures(root, configFile, deferred) : deferred;
   const counts = countStatuses(final);
   return {
-    // A file without tests is a failure: a harness that collects nothing must never look green.
-    ok: counts.failed === 0 && final.every(({ error, tests }) => !error && tests.length > 0),
+    ok: !final.some(hasFailure),
     files: final,
     counts,
     staleDeferrals: stale,
@@ -81,8 +97,36 @@ export async function runTests({
   };
 }
 
+/** A file without tests is a failure: a harness that collects nothing must never look green. */
 const hasFailure = ({ error, tests }: FileResult) =>
-  error !== null || tests.some(({ status }) => status === "failed");
+  error !== null || tests.length === 0 || tests.some(({ status }) => status === "failed");
+
+/** This tool is a copy of the real runtime, so a failure counts only when the original agrees. */
+async function confirmFailures(
+  root: string,
+  configFile: string | undefined,
+  results: readonly FileResult[],
+): Promise<readonly FileResult[]> {
+  const isUnconfirmed = (result: FileResult) => result.runner === "ffci" && hasFailure(result);
+  const failed = results.filter(isUnconfirmed).map(({ file }) => file);
+  const confirmed = await runWithVitest(root, configFile, failed);
+  const verdicts = new Map(confirmed.map((result) => [result.file, result]));
+  return results.map((result) =>
+    isUnconfirmed(result) ? (verdicts.get(result.file) ?? result) : result,
+  );
+}
+
+const byFile = (a: FileResult, b: FileResult) => (a.file < b.file ? -1 : 1);
+
+/** A file that vitest did not report must not disappear from the result. */
+const completeResults = (files: readonly string[], results: readonly FileResult[]) =>
+  files.map(
+    (file) =>
+      results.find((result) => result.file === file) ?? {
+        ...failedFile(file, "vitest gave no result for this file"),
+        runner: "vitest" as const,
+      },
+  );
 
 const locateFailures = (results: readonly FileResult[], locate: (text: string) => string) =>
   results.map((result) => ({

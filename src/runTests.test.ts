@@ -7,7 +7,7 @@ import { createProject, FIRST_SPEC_LINE, needsLibraries } from "../testkit/proje
 import { type RunOptions, type RunReport, runTests } from "./runTests.ts";
 
 const run = (root: string, options: Partial<RunOptions> = {}) =>
-  runTests({ root, workers: 2, ...options });
+  runTests({ root, workers: 2, confirm: false, ...options });
 
 const statuses = ({ files }: RunReport) =>
   Object.fromEntries(files.flatMap(({ tests }) => tests.map(({ name, status }) => [name, status])));
@@ -173,10 +173,12 @@ describe("faults that must turn the run red", needsLibraries, () => {
       "still runs": "passed",
       hangs: "failed",
       "uses the network": "failed",
-      "hook never ran": "failed",
+      "hook never ran": "skipped",
       "background error": "failed",
       "unknown api": "failed",
     });
+    const hook = report.files.find(({ file }) => file === "test/hook.spec.ts");
+    assert.match(hook?.error ?? "", /beforeAll: Error: no setup/);
     const network = report.files.find(({ file }) => file === "test/network.spec.ts");
     assert.match(network?.tests[0]?.detail ?? "", /network is blocked in tests/);
     const wrong = report.files.find(({ file }) => file === "test/wrong.spec.ts");

@@ -1,17 +1,3 @@
-/** Globals that tests replace. All others are only removed when a test added them. */
-const REPLACED_BY_TESTS = [
-  "fetch",
-  "Date",
-  "crypto",
-  "caches",
-  "setTimeout",
-  "clearTimeout",
-  "setInterval",
-  "clearInterval",
-  "Request",
-  "Response",
-];
-
 type RequestArguments = ConstructorParameters<typeof Request>;
 
 const readCf = (source: unknown): unknown =>
@@ -47,27 +33,4 @@ async function blockedFetch(input: string | URL | Request): Promise<never> {
 
 export function installWorkersGlobals(): void {
   Object.assign(globalThis, { Request: WorkersRequest, fetch: blockedFetch });
-}
-
-/** Remembers the globals now. The returned function brings them back after a test file. */
-export function rememberGlobals(): () => void {
-  const pristine = new Map(
-    Reflect.ownKeys(globalThis).map((key) => [
-      key,
-      Object.getOwnPropertyDescriptor(globalThis, key),
-    ]),
-  );
-  return () => {
-    for (const key of Reflect.ownKeys(globalThis)) {
-      const isAdded = !pristine.has(key);
-      // Node adds a few hidden globals on first use, and those cannot be deleted.
-      if (isAdded && Object.getOwnPropertyDescriptor(globalThis, key)?.configurable) {
-        Reflect.deleteProperty(globalThis, key);
-      }
-    }
-    for (const key of REPLACED_BY_TESTS) {
-      const descriptor = pristine.get(key);
-      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-    }
-  };
 }

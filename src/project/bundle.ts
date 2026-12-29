@@ -1,21 +1,43 @@
 import * as fs from "node:fs";
+import { builtinModules } from "node:module";
 import * as path from "node:path";
+import { pathToFileURL } from "node:url";
 
+import { ProjectError } from "../errors.ts";
 import type { ProjectConfig } from "./config.ts";
-import type { Esbuild, Plugin } from "./esbuild.ts";
+import { type Esbuild, type Plugin, unresolvedImports } from "./esbuild.ts";
 import { expandGlobImports } from "./globImports.ts";
+import type { Alias } from "./vitestConfig.ts";
 
 export const BUNDLE_NAME = "ffci.js";
 /** The bundle asks for a raw text file with this prefix, so no process parses megabytes of strings. */
 export const RAW_PREFIX = "raw:";
+/** The bundle asks for a module that does not exist with this prefix, when a file imports it. */
+export const MISSING_PREFIX = "missing:";
+const IMPORT_META = {
+  url: "__ffciUrl",
+  dirname: "__ffciDirname",
+  filename: "__ffciFilename",
+} as const;
+/** The names that a module without import.meta does not declare. */
+export const MODULE_NAMES = Object.values(IMPORT_META);
+/** The names that the bundle's code uses from outside. */
+export const BUNDLE_PARAMETERS = ["__ffciRequire", "__ffciExports"] as const;
 
 export interface Bundle {
   readonly code: string;
   readonly sourceMap: string | null;
 }
 
-export const findTestFiles = (root: string, include: readonly string[]) =>
-  include.flatMap((pattern) => fs.globSync(pattern, { cwd: root })).sort();
+/** Large tools for Node that a test uses but that cannot be, or need not be, in a bundle. */
+const LOADED_BY_NODE = ["@babel/core", "esbuild", "happy-dom", "jsdom", "typescript", "vite"];
+const TYPESCRIPT_LOADERS: Readonly<Record<string, string>> = {
+  ".ts": "ts",
+  ".mts": "ts",
+  ".cts": "ts",
+  ".tsx": "tsx",
+  ".jsx": "jsx",
+};
 
 /**
  * Compiles the app and every test file once, into one script. Each call of the script gives new
@@ -28,51 +50,193 @@ export async function bundle(
   files: readonly string[],
   options: { readonly sourceMap?: boolean } = {},
 ): Promise<Bundle> {
-  const { outputFiles } = await esbuild.build({
-    stdin: { contents: entrySource(root, config.main, files), resolveDir: root, loader: "js" },
-    outfile: BUNDLE_NAME,
-    bundle: true,
-    write: false,
-    format: "cjs",
-    platform: "browser",
-    target: "esnext",
-    conditions: ["workerd", "worker", "browser"],
-    mainFields: ["module", "main"],
-    external: ["vitest", "cloudflare:*", "node:*"],
-    loader: { ".sql": "text", ".txt": "text", ".html": "text" },
-    define: { "process.env.NODE_ENV": '"test"' },
-    // Turns import() into a call that uses the modules inside the bundle.
-    supported: { "dynamic-import": false },
-    sourcemap: options.sourceMap ? "external" : false,
-    sourcesContent: false,
-    logLevel: "silent",
-    plugins: [viteImports],
+  const build = (missing: ReadonlySet<string>) =>
+    esbuild.build({
+      stdin: { contents: entrySource(root, config, files), resolveDir: root, loader: "js" },
+      outfile: BUNDLE_NAME,
+      bundle: true,
+      write: false,
+      // The only format in which a module may use await at its top level.
+      format: "esm",
+      target: "esnext",
+      ...(config.worker ? WORKER_OPTIONS : nodeOptions(config)),
+      define: {
+        ...Object.fromEntries(
+          Object.entries(IMPORT_META).map(([key, name]) => [`import.meta.${key}`, name]),
+        ),
+        "import.meta.vitest": "undefined",
+        "import.meta.env": JSON.stringify(VITE_ENV),
+        ...(config.worker && { "process.env.NODE_ENV": '"test"' }),
+      },
+      jsx: "automatic",
+      jsxDev: true,
+      ...(config.jsxImportSource && { jsxImportSource: config.jsxImportSource }),
+      loader: { ".sql": "text", ".txt": "text", ".html": "text", ".css": "empty" },
+      // Turns import() into a call that uses the modules inside the bundle.
+      supported: { "dynamic-import": false },
+      sourcemap: options.sourceMap ? "external" : false,
+      sourcesContent: false,
+      logLevel: "silent",
+      plugins: [
+        externalModules(missing, config.worker ? [] : LOADED_BY_NODE),
+        rawImports,
+        ...(config.aliases.length > 0 ? [aliases(config.aliases)] : []),
+        ...(config.jsxImportSource?.startsWith(".") ? [relativeJsxRuntime(root)] : []),
+        importMeta(config.worker ? /\.(?:spec|test)\.[mc]?tsx?$/ : /\.[mc]?[jt]sx?$/),
+      ],
+    });
+
+  const { outputFiles } = await build(new Set()).catch((error: unknown) => {
+    // Only the files that import a missing module may fail, so it is built as a module that throws.
+    const missing = unresolvedImports(error);
+    if (missing.size === 0) throw new ProjectError(`cannot compile the project: ${String(error)}`);
+    return build(missing);
   });
   const output = (extension: string) =>
     outputFiles.find((file) => file.path.endsWith(extension))?.text ?? null;
   return { code: output(".js") ?? "", sourceMap: output(".map") };
 }
 
-function entrySource(root: string, main: string, files: readonly string[]): string {
+const WORKER_OPTIONS = {
+  platform: "browser",
+  conditions: ["workerd", "worker", "browser"],
+  mainFields: ["module", "main"],
+};
+const VITE_ENV = { MODE: "test", DEV: true, PROD: false, SSR: true, BASE_URL: "/" };
+
+const nodeOptions = ({ conditions }: ProjectConfig) => ({
+  platform: "node",
+  // One script renames functions that share a name, and a test may read the name.
+  keepNames: true,
+  conditions: [...conditions, "development"],
+});
+
+function entrySource(root: string, config: ProjectConfig, files: readonly string[]): string {
   const load = (file: string) => `() => import(${JSON.stringify(file)})`;
   const entries = files.map((file) => `${JSON.stringify(file)}: ${load(path.join(root, file))},`);
-  return [`export const main = ${load(main)};`, "export const files = {", ...entries, "};"].join(
-    "\n",
-  );
+  const main = config.worker?.main;
+  return [
+    `__ffciExports.main = ${main ? load(main) : "null"};`,
+    `__ffciExports.setupFiles = [${config.setupFiles.map(load).join(", ")}];`,
+    "__ffciExports.files = {",
+    ...entries,
+    "};",
+  ].join("\n");
 }
 
-const viteImports: Plugin = {
-  name: "vite-imports",
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+
+/** Modules that the worker process gives to the bundle when it asks for them. */
+function externalModules(missing: ReadonlySet<string>, packages: readonly string[]): Plugin {
+  const names = ["vitest", ...builtinModules, ...packages].map(escapeRegExp).join("|");
+  const requireModule = (id: string) => ({
+    contents: `module.exports = ${BUNDLE_PARAMETERS[0]}(${JSON.stringify(id)});`,
+  });
+  return {
+    name: "external-modules",
+    setup(build) {
+      const external = (id: string) => ({ path: id, namespace: "ffci-external" });
+      build.onResolve({ filter: new RegExp(`^(?:node:.*|cloudflare:.*|${names})$`) }, (args) =>
+        external(args.path),
+      );
+      if (missing.size > 0) {
+        const filter = new RegExp(`^(?:${[...missing].map(escapeRegExp).join("|")})$`);
+        build.onResolve({ filter }, (args) => external(`${MISSING_PREFIX}${args.path}`));
+      }
+      build.onLoad({ filter: /.*/, namespace: "ffci-external" }, (args) =>
+        requireModule(args.path),
+      );
+      build.onLoad({ filter: /.*/, namespace: "ffci-raw" }, (args) =>
+        requireModule(`${RAW_PREFIX}${args.path}`),
+      );
+    },
+  };
+}
+
+const rawImports: Plugin = {
+  name: "raw-imports",
   setup(build) {
     build.onResolve({ filter: /\?raw$/ }, (args) => {
       const file = path.resolve(args.resolveDir, args.path.slice(0, -"?raw".length));
       if (!fs.existsSync(file)) return { errors: [{ text: `file not found: ${file}` }] };
-      return { path: `${RAW_PREFIX}${file}`, external: true };
-    });
-    build.onLoad({ filter: /\.(?:spec|test)\.[mc]?tsx?$/ }, (args) => {
-      const source = fs.readFileSync(args.path, "utf8");
-      if (!source.includes("import.meta.glob")) return undefined;
-      return { contents: expandGlobImports(source, args.path), loader: "ts" };
+      return { path: file, namespace: "ffci-raw" };
     });
   },
 };
+
+/** Marks a resolve that already used an alias, so that it does not use one again. */
+const ALIASED = Symbol("aliased");
+
+/** Vite's rule: a text matches the whole import or its first part, and the first match counts. */
+function aliases(list: readonly Alias[]): Plugin {
+  const matches = ({ find }: Alias, id: string) =>
+    typeof find === "string" ? id === find || id.startsWith(`${find}/`) : id.search(find) >= 0;
+  return {
+    name: "aliases",
+    setup(build) {
+      for (const { find } of list) {
+        const filter =
+          typeof find === "string" ? new RegExp(`^${escapeRegExp(find)}(?:/|$)`) : find;
+        build.onResolve({ filter }, async (args) => {
+          if (args.pluginData === ALIASED) return undefined;
+          const alias = list.find((candidate) => matches(candidate, args.path));
+          if (!alias) return undefined;
+          const target = args.path.replace(alias.find, alias.replacement);
+          const {
+            path: file,
+            namespace,
+            errors,
+          } = await build.resolve(target, {
+            kind: args.kind,
+            resolveDir: args.resolveDir,
+            importer: args.importer,
+            pluginData: ALIASED,
+          });
+          // As in Vite, an alias to a missing file is an error and never falls back.
+          return errors.length > 0 ? { errors } : { path: file, namespace };
+        });
+      }
+    },
+  };
+}
+
+/** Vite resolves a relative JSX import source from the root, and esbuild from each file. */
+const relativeJsxRuntime = (root: string): Plugin => ({
+  name: "relative-jsx-runtime",
+  setup(build) {
+    build.onResolve({ filter: /^\.\/.*\/jsx-(?:dev-)?runtime$/ }, (args) =>
+      build
+        .resolve(path.resolve(root, args.path), { kind: args.kind, resolveDir: root })
+        .then(({ path: file, errors }) => (errors.length > 0 ? undefined : { path: file })),
+    );
+  },
+});
+
+/** Declares in each module the names that stand for its import.meta and its CommonJS values. */
+const importMeta = (filter: RegExp): Plugin => ({
+  name: "import-meta",
+  setup(build) {
+    build.onLoad({ filter }, (args) => {
+      const source = fs.readFileSync(args.path, "utf8");
+      if (!/import\.meta|__dirname|__filename/.test(source)) return undefined;
+      const directory = path.dirname(args.path);
+      const names = [
+        [IMPORT_META.url, pathToFileURL(args.path).href],
+        [IMPORT_META.dirname, directory],
+        [IMPORT_META.filename, args.path],
+        ["__dirname", directory],
+        ["__filename", args.path],
+      ] as const;
+      // On the first line, so that the line numbers of errors stay right.
+      const header = names
+        .filter(([name]) => !new RegExp(`\\b(?:var|let|const)\\s+${name}\\b`).test(source))
+        .map(([name, value]) => `var ${name} = ${JSON.stringify(value)};`)
+        .join(" ");
+      const code = source.includes("import.meta.glob")
+        ? expandGlobImports(source, args.path)
+        : source;
+      const loader = TYPESCRIPT_LOADERS[path.extname(args.path)] ?? "js";
+      return { contents: `${header} ${code}`, loader };
+    });
+  },
+});

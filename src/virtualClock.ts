@@ -4,7 +4,11 @@ import { createDate } from "./virtualDate.ts";
 /** The real timers, for the harness itself. */
 export const realTime = {
   now: performance.now.bind(performance),
+  dateNow: Date.now,
   setImmediate: globalThis.setImmediate,
+  setInterval: globalThis.setInterval,
+  clearImmediate: globalThis.clearImmediate,
+  clearInterval: globalThis.clearInterval,
   setTimeout: globalThis.setTimeout,
   clearTimeout: globalThis.clearTimeout,
 };

@@ -55,8 +55,10 @@ export function writePlan(
 }
 
 /** Longest first. A new file has no time yet, so it runs early. */
-export const orderByDuration = (files: readonly string[], plan: Plan) =>
-  files.toSorted((a, b) => durationOf(plan, b) - durationOf(plan, a));
+export const orderByDuration = <File extends { readonly name: string }>(
+  files: readonly File[],
+  plan: Plan,
+) => files.toSorted((a, b) => durationOf(plan, b.name) - durationOf(plan, a.name));
 
 const durationOf = (plan: Plan, file: string) =>
   Number(plan.durationsMs[file] ?? Number.MAX_SAFE_INTEGER);

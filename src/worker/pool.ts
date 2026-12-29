@@ -6,6 +6,7 @@ import * as path from "node:path";
 import type { UsedPath } from "../d1/history.ts";
 import type { PreparedState } from "../d1/preparedState.ts";
 import type { ProjectConfig } from "../project/config.ts";
+import type { TestFile } from "../project/testFiles.ts";
 import { failedFile, type FileResult } from "../results.ts";
 import type { ExchangeKind, Exchanges, Reply, StatementPath } from "./protocol.ts";
 
@@ -84,11 +85,19 @@ export class WorkerPool implements Disposable {
     return (await Promise.all(prepared)).flat();
   }
 
+  /** Never rejects: a worker that cannot load the environment reports it with its first file. */
+  async warm(root: string, files: readonly TestFile[]): Promise<void> {
+    const environments = [...new Set(files.map(({ environment }) => environment))];
+    const warming = this.#workers.map((worker) => worker.ask("warm", { root, environments }));
+    await Promise.allSettled(warming);
+  }
+
   async run(
+    root: string,
     config: ProjectConfig,
     code: string,
     states: readonly PreparedState[],
-    files: readonly string[],
+    files: readonly TestFile[],
     fileTimeoutMs: number,
   ): Promise<PoolRun> {
     const script = path.join(this.#directory, "bundle.js");
@@ -97,12 +106,12 @@ export class WorkerPool implements Disposable {
     const run: PoolRun = { results: [], usedPaths: [] };
 
     const drainQueue = async (worker: WorkerProcess) => {
-      await worker.ask("load", { directory: this.#directory, script, config, states });
+      await worker.ask("load", { root, directory: this.#directory, script, config, states });
       for (let file = queue.shift(); file !== undefined; file = queue.shift()) {
         try {
           run.results.push(await worker.ask("run", file, fileTimeoutMs));
         } catch (error) {
-          run.results.push(failedFile(file, error instanceof Error ? error.message : ""));
+          run.results.push(failedFile(file.name, error instanceof Error ? error.message : ""));
           return;
         }
       }
@@ -110,7 +119,7 @@ export class WorkerPool implements Disposable {
     };
     // A worker that stops leaves its files in the queue for the others.
     await Promise.allSettled(this.#workers.map(drainQueue));
-    for (const file of queue) run.results.push(failedFile(file, "this file did not run"));
+    for (const file of queue) run.results.push(failedFile(file.name, "this file did not run"));
     return run;
   }
 
