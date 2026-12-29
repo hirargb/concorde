@@ -18,22 +18,24 @@ function readPlan(file) {
   return { files: {}, paths: [] };
 }
 
-export async function runTests({ root, workers = Math.max(1, availableParallelism() - 2), filter = [], cache = join(root, 'node_modules/.cache/ffci') }) {
+export async function runTests({ root, workers = Math.max(1, availableParallelism() - 2), filter = [], cache = join(root, 'node_modules/.cache/ffci'), fileTimeout = 120_000 }) {
   const t0 = performance.now();
   // Start the processes first: they load their libraries while this one compiles.
   const pool = Array.from({ length: workers }, () => fork(new URL('./worker.mjs', import.meta.url), [], { execArgv: ['--no-warnings'], env: { PATH: process.env.PATH, TZ: 'UTC', NODE_ENV: 'test' }, serialization: 'advanced' }));
   const plan = readPlan(join(cache, 'plan.json'));
   // Between them, the processes prepare every migration state that several files start from, while this one compiles.
-  const dir = mkdtempSync(join(tmpdir(), 'ffci-')), jobs = pool.map(() => []), load = pool.map(() => 0);
+  const dir = mkdtempSync(join(tmpdir(), 'ffci-')), clean = () => { for (const w of pool) w.kill('SIGKILL'); rmSync(dir, { recursive: true, force: true }); };
+  process.once('exit', clean); // also after a crash or a cancelled job
+  const jobs = pool.map(() => []), load = pool.map(() => 0);
   plan.paths.forEach((path, id) => { const i = load.indexOf(Math.min(...load)); jobs[i].push({ id, path }); load[i] += path.length; });
   const primed = Promise.all(pool.map((w, i) => new Promise(done => {
     w.once('message', m => done(m.primed)); w.once('exit', () => done([]));
     w.send({ warm: { root, dir, paths: jobs[i] } }, () => {});
   })));
-  try { return await runOn(pool, { root, filter, cache, t0, plan, dir, primed }); } finally { for (const w of pool) w.kill(); rmSync(dir, { recursive: true, force: true }); }
+  try { return await runOn(pool, { root, filter, cache, t0, plan, dir, primed, fileTimeout }); } finally { process.off('exit', clean); clean(); }
 }
 
-async function runOn(pool, { root, filter, cache, t0, plan, dir, primed }) {
+async function runOn(pool, { root, filter, cache, t0, plan, dir, primed, fileTimeout }) {
   const esbuild = loadEsbuild(root), config = await loadConfig(root, esbuild);
   const settings = readSettings(root);
   if (config.unsupported.length) throw new Error(`ffci cannot simulate these bindings: ${config.unsupported.join(', ')}`);
@@ -45,14 +47,16 @@ async function runOn(pool, { root, filter, cache, t0, plan, dir, primed }) {
   const built = performance.now();
   const queue = files.toSorted((a, b) => (plan.files[b]?.ms ?? 1e9) - (plan.files[a]?.ms ?? 1e9)), results = [], paths = new Map();
   await Promise.all(pool.map(w => new Promise(done => {
-    let active = null;
+    let active = null, limit, why = 'the worker stopped during this file';
     w.on('message', m => {
+      clearTimeout(limit);
       if (m.paths) { for (const { path, uses } of m.paths) { const k = JSON.stringify(path); paths.set(k, { path, uses: uses + (paths.get(k)?.uses ?? 0) }); } return done(); }
       if (m !== 'ready') results.push(m);
       active = queue.shift() ?? null;
+      if (active) limit = setTimeout(() => { why = `no result after ${fileTimeout / 1000}s: an endless loop?`; w.kill('SIGKILL'); }, fileTimeout);
       w.send(active && { file: active }, () => {});
     });
-    w.on('exit', () => { if (active) results.push({ file: active, tests: [], error: 'the worker stopped during this file', ms: 0, output: [] }); done(); });
+    w.on('exit', () => { clearTimeout(limit); if (active) results.push({ file: active, tests: [], error: why, ms: 0, output: [] }); done(); });
     w.send({ root, config, script, dir, primed: ready }, () => {});
   })));
   const missing = files.filter(f => !results.some(r => r.file === f));

@@ -2,8 +2,8 @@
 // @cloudflare/vitest-pool-workers; without it these tests are skipped and say so.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expandGlobs, parseJsonc } from '../src/bundle.mjs';
@@ -104,3 +104,24 @@ test('the command exits 1 when a step fails', () => {
   try { writeFileSync(join(root, 'ffci.json'), '{"steps":[{"name":"x","run":"false"}]}'); assert.equal(spawnSync(process.execPath, [new URL('../bin/ffci.mjs', import.meta.url).pathname, root]).status, 1); }
   finally { rmSync(root, { recursive: true, force: true }); }
 });
+test('a cancelled job leaves no process and no temporary folder', needs, () => project({ a: "it('spins', () => { for (;;); });" }, async root => {
+  const tmp = join(root, 'tmp'); mkdirSync(tmp);
+  writeFileSync(join(root, 'ffci.json'), JSON.stringify({ steps: [{ name: 'tests', tests: true }, { name: 'slow', run: `sleep 300 # ${root}` }] }));
+  const table = () => spawnSync('ps', ['-Ao', 'pid=,ppid=,stat='], { encoding: 'utf8' }).stdout.trim().split('\n').map(l => l.trim().split(/\s+/)).filter(p => !p[2].startsWith('Z'));
+  const below = pid => table().filter(p => p[1] === String(pid)).flatMap(p => [p[0], ...below(p[0])]);
+  const until = async ok => { for (let i = 0; i < 100 && !ok(); i++) await new Promise(r => setTimeout(r, 50)); return ok(); };
+  const job = spawn(process.execPath, ['--no-warnings', new URL('../bin/ffci.mjs', import.meta.url).pathname, root], { env: { ...process.env, TMPDIR: tmp } });
+  let started = [];
+  try {
+    assert.ok(await until(() => readdirSync(tmp).some(f => existsSync(join(tmp, f, 'bundle.js')))));
+    await new Promise(r => setTimeout(r, 500)); // the endless loop is running now
+    started = below(job.pid); assert.ok(started.length >= 3, String(started));
+    job.kill('SIGTERM');
+    const left = () => table().map(p => p[0]).filter(p => started.includes(p));
+    assert.ok(await until(() => !left().length && !readdirSync(tmp).length), `left: ${left()} ${readdirSync(tmp)}`);
+  } finally { for (const p of [job.pid, ...started]) try { process.kill(Number(p), 'SIGKILL'); } catch { /* gone, as it should be */ } }
+}));
+test('an endless loop fails its file and the other files still run', needs, () => project({ a: "it('spins', () => { for (;;); });", b: "it('ok', () => {});" }, async root => {
+  const r = await runTests({ root, workers: 2, fileTimeout: 1500 });
+  assert.equal(r.ok, false); assert.match(r.files[0].error, /endless loop/); assert.equal(r.files[1].tests[0].status, 'passed');
+}));

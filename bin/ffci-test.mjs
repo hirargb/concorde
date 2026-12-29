@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import { writeFileSync } from 'node:fs';
 import { runTests } from '../src/run.mjs';
 
+for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(s, () => process.exit(130)); // runs the exit cleanup
 const { values: v, positionals } = parseArgs({ allowPositionals: true, options: { root: { type: 'string', default: '.' }, workers: { type: 'string' }, json: { type: 'string' } } });
 const r = await runTests({ root: resolve(v.root), filter: positionals, ...(v.workers ? { workers: Number(v.workers) } : {}) });
 if (v.json) writeFileSync(v.json, JSON.stringify(r));

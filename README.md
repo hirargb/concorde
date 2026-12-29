@@ -32,6 +32,7 @@ Tests run in Node, not in `workerd`. Keep the real vitest run as the gate before
 - Bindings other than D1, R2 and plain variables stop the run with an error.
 - `meta.rows_read`, `meta.rows_written`, `meta.duration` and `meta.size_after` are not D1's real numbers.
 - A constraint that is deferred to the end of a transaction is not checked at the end of a batch.
+- A file with no result after 120 s fails (endless loop).
 - Real network calls are blocked. `vi.useFakeTimers` accepts only `Date`.
 - Time zone data is Node's. A test that needs the real runtime goes into `workerdOnly` in `ffci.json` with a reason. It is reported as
   deferred, never as passed.
@@ -42,7 +43,8 @@ tringphone-server, commit 62f1068, 127 files, 1617 tests, Apple M1 with 8 cores,
 
 | | before | now |
 |---|---|---|
-| Tests, same Mac | 206 s | 3.3 to 3.5 s |
+| Tests, same Mac | 206 s | 3.3 to 3.9 s |
+| All steps of ffci.json at once, same Mac | not measured | 3.9 to 5.1 s |
 
 The results were compared with vitest test by test, on the clean code and on a copy with 40 seeded faults. On both, 1616 tests agree and
 the one deferred test is the only difference. On the faulty copy, vitest fails 236 tests and this tool fails the other 235.

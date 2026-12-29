@@ -7,14 +7,20 @@ import { readSettings } from './run.mjs';
 
 const TEST = new URL('../bin/ffci-test.mjs', import.meta.url).pathname;
 
+// Each step leads its own process group, so a cancelled job also stops what the step started.
+const running = new Set();
+const stop = () => { for (const c of running) try { process.kill(-c.pid, 'SIGTERM'); } catch { /* already gone */ } };
+export const stopOnSignals = () => { for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(s, () => { stop(); process.exit(130); }); };
+
 function runStep(root, { name, run, tests }) {
   const start = performance.now();
   return new Promise(done => {
-    const child = tests ? spawn(process.execPath, ['--no-warnings', TEST, '--root', root], { cwd: root }) : spawn('/bin/sh', ['-c', run], { cwd: root, env: { ...process.env, CI: '1', FFCI_CACHE: join(root, 'node_modules/.cache/ffci') } });
+    const child = tests ? spawn(process.execPath, ['--no-warnings', TEST, '--root', root], { cwd: root, detached: true }) : spawn('/bin/sh', ['-c', run], { cwd: root, detached: true, env: { ...process.env, CI: '1', FFCI_CACHE: join(root, 'node_modules/.cache/ffci') } });
+    running.add(child);
     let output = '';
     child.stdout.on('data', d => { output += d; }); child.stderr.on('data', d => { output += d; });
     child.on('error', e => done({ name, ok: false, ms: performance.now() - start, output: String(e) }));
-    child.on('close', (code, signal) => done({ name, ok: code === 0, ms: performance.now() - start, output: signal ? `${output}\nstopped by ${signal}` : output }));
+    child.on('close', (code, signal) => { running.delete(child); done({ name, ok: code === 0, ms: performance.now() - start, output: signal ? `${output}\nstopped by ${signal}` : output }); });
   });
 }
 
