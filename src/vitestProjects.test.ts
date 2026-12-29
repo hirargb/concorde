@@ -139,6 +139,26 @@ describe("plain vitest projects", needsLibraries, () => {
     assert.equal(report.ok, true, JSON.stringify(report.files, null, 2));
   });
 
+  test("a spy that a file does not restore is gone in the next file", async (t) => {
+    const spec = `
+      import { expect, it, vi } from "vitest";
+      it("starts without spies", () => {
+        expect(vi.isMockFunction(Math.random)).toBe(false);
+        expect(vi.isMockFunction(JSON.stringify)).toBe(false);
+        vi.spyOn(Math, "random").mockReturnValue(7);
+        vi.spyOn(JSON, "stringify");
+        expect(Math.random()).toBe(7);
+      });
+    `;
+    const root = createVitestProject(t, {
+      "vitest.config.ts": config(""),
+      "test/a.test.ts": spec,
+      "test/b.test.ts": spec,
+    });
+    const report = await run(root);
+    assert.equal(report.counts.passed, 2, JSON.stringify(report.files, null, 2));
+  });
+
   test("a missing module fails only its own file, also behind an alias", async (t) => {
     const root = createVitestProject(t, {
       "vitest.config.ts": config(

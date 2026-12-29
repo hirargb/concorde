@@ -33,7 +33,7 @@ interface SpyExports {
   readonly fn: AnyFunction;
   readonly spyOn: AnyFunction;
   readonly isMockFunction: (value: unknown) => boolean;
-  readonly mocks?: ReadonlySet<Mock>;
+  readonly mocks?: Set<Mock>;
   readonly clearAllMocks?: () => void;
   readonly resetAllMocks?: () => void;
   readonly restoreAllMocks?: () => void;
@@ -46,6 +46,8 @@ export interface SpyLibrary {
   clearAllMocks(): void;
   resetAllMocks(): void;
   restoreAllMocks(): void;
+  /** Restores all mocks and forgets them, so that the next file does not pay for them again. */
+  forgetAllMocks(): void;
 }
 
 interface Chai {
@@ -155,12 +157,17 @@ function toSpyLibrary(spies: SpyExports): SpyLibrary {
   const forEach = (action: keyof Mock) => () => {
     for (const mock of mocks) mock[action]();
   };
+  const restoreAllMocks = spies.restoreAllMocks ?? forEach("mockRestore");
   return {
     fn,
     spyOn,
     isMockFunction,
     clearAllMocks: spies.clearAllMocks ?? forEach("mockClear"),
     resetAllMocks: spies.resetAllMocks ?? forEach("mockReset"),
-    restoreAllMocks: spies.restoreAllMocks ?? forEach("mockRestore"),
+    restoreAllMocks,
+    forgetAllMocks: () => {
+      restoreAllMocks();
+      mocks.clear();
+    },
   };
 }

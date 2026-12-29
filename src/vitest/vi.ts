@@ -177,7 +177,7 @@ export function createVi(spies: SpyLibrary, collector: Collector) {
     },
     dispose() {
       vi.useRealTimers();
-      vi.restoreAllMocks();
+      spies.forgetAllMocks();
       vi.unstubAllGlobals();
       vi.unstubAllEnvs();
     },
