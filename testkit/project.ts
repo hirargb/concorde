@@ -96,6 +96,14 @@ export function createVitestProject(
   return root;
 }
 
+/** Copies the project whose answers.json has what the real Workers runtime answered. */
+export function createWorkerdProject(t: TestContext): string {
+  const root = createTempDirectory(t);
+  fs.cpSync(path.join(import.meta.dirname, "workerd"), root, { recursive: true });
+  linkLibraries(root, ["vitest", "vite", "esbuild", "@vitest", "chai"]);
+  return root;
+}
+
 function linkLibraries(root: string, names: readonly string[]): void {
   fs.mkdirSync(path.join(root, "node_modules"));
   for (const name of names) {

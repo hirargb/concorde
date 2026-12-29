@@ -1,0 +1,31 @@
+{
+  "name": "probe",
+  "main": "src/index.ts",
+  "compatibility_date": "2025-09-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "kv_namespaces": [{ "binding": "KV", "id": "a" }],
+  "queues": {
+    "producers": [
+      { "binding": "JOBS", "queue": "jobs" },
+      { "binding": "DEAD", "queue": "dead" },
+      { "binding": "NOBODY", "queue": "nobody" },
+    ],
+    "consumers": [
+      {
+        "queue": "jobs",
+        "max_batch_size": 3,
+        "max_batch_timeout": 0.05,
+        "max_retries": 1,
+        "dead_letter_queue": "dead",
+      },
+      { "queue": "dead", "max_batch_timeout": 0.05 },
+    ],
+  },
+  "durable_objects": {
+    "bindings": [
+      { "name": "ROOM", "class_name": "Room" },
+      { "name": "OLD", "class_name": "Old" },
+    ],
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"], "new_classes": ["Old"] }],
+}

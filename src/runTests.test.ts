@@ -245,9 +245,9 @@ describe("faults that must turn the run red", needsLibraries, () => {
   }
 
   test("a binding that is not supported", async (t) => {
-    const wrangler = `{ "main": "src/index.ts", "kv_namespaces": [{ "binding": "K" }] }`;
+    const wrangler = `{ "main": "src/index.ts", "hyperdrive": [{ "binding": "K" }] }`;
     const root = createProject(t, { a: `it("a", () => {});` }, { "wrangler.jsonc": wrangler });
-    await assert.rejects(run(root), /cannot simulate.*kv_namespaces/);
+    await assert.rejects(run(root), /cannot simulate.*hyperdrive/);
   });
 });
 

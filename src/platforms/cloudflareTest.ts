@@ -1,36 +1,16 @@
 import type { D1Database } from "../d1/database.ts";
 import { ProjectError } from "../errors.ts";
-
-export interface Worker {
-  fetch(request: Request, env: object, context: ExecutionContext): Promise<Response>;
-}
-
-class ExecutionContext {
-  readonly props = {};
-  readonly exports = {};
-  readonly #pending: Promise<unknown>[] = [];
-
-  waitUntil(work: unknown): void {
-    const promise = Promise.resolve(work);
-    // settle() reports the error. Without this, Node reports it first as unhandled.
-    promise.catch(() => {});
-    this.#pending.push(promise);
-  }
-
-  passThroughOnException(): void {}
-
-  /** Waits for all work, also work that starts while it waits, and throws what failed. */
-  async settle(): Promise<void> {
-    const errors: unknown[] = [];
-    while (this.#pending.length > 0) {
-      for (const result of await Promise.allSettled(this.#pending.splice(0))) {
-        if (result.status === "rejected") errors.push(result.reason);
-      }
-    }
-    if (errors.length === 1) throw errors[0];
-    if (errors.length > 1) throw new AggregateError(errors);
-  }
-}
+import { durableObjectHelpers } from "../workers/durableObjects/durableObjects.ts";
+import { readRpcProperty, WorkerEntrypoint } from "../workers/entrypoints.ts";
+import { ExecutionContext } from "../workers/executionContext.ts";
+import {
+  finishBatch,
+  getQueueResult,
+  MessageBatch,
+  type MessageInit,
+  type QueueResult,
+} from "../workers/messageBatch.ts";
+import { createStub, toRpcValue, transfer } from "../workers/rpc.ts";
 
 interface D1Migration {
   readonly name: string;
@@ -58,27 +38,120 @@ async function applyD1Migrations(
   }
 }
 
-/** The module `cloudflare:test`, as vitest-pool-workers gives it to a test file. */
-export function createCloudflareTest(env: object, loadWorker: () => Promise<unknown>) {
-  return {
-    env,
-    applyD1Migrations,
-    createExecutionContext: () => new ExecutionContext(),
-    waitOnExecutionContext: (context: ExecutionContext) => context.settle(),
-    SELF: {
-      async fetch(...args: ConstructorParameters<typeof Request>): Promise<Response> {
-        const context = new ExecutionContext();
-        const worker = defaultExportOf(await loadWorker());
-        const response = await worker.fetch(new Request(...args), env, context);
-        await context.settle();
-        return response;
-      },
-    },
-  };
+interface ScheduledOptions {
+  readonly scheduledTime?: Date | number;
+  readonly cron?: string;
 }
 
-function defaultExportOf(module: unknown): Worker {
-  const worker: unknown = Object(module).default;
-  if (typeof Object(worker).fetch === "function") return worker as Worker;
-  throw new ProjectError("SELF needs a Worker whose default export has fetch");
+class ScheduledController {
+  readonly scheduledTime: number;
+  readonly cron: string;
+
+  constructor({ scheduledTime = Date.now(), cron = "" }: ScheduledOptions = {}) {
+    this.scheduledTime = Number(scheduledTime);
+    this.cron = String(cron);
+  }
+
+  noRetry(): void {}
 }
+
+/** The Worker of the project: the default export of its main file, an object or a class. */
+export class MainWorker {
+  readonly #env: object;
+  readonly #load: () => Promise<unknown>;
+
+  constructor(env: object, load: () => Promise<unknown>) {
+    this.#env = env;
+    this.#load = load;
+  }
+
+  /** Runs a handler such as `fetch`. */
+  async handle(name: string, event: unknown, context: ExecutionContext): Promise<unknown> {
+    const worker = await this.#defaultExport();
+    const isClass = typeof worker === "function";
+    const instance = isClass ? this.#createInstance(worker, context) : Object(worker);
+    const handler: unknown = Reflect.get(instance, name);
+    if (typeof handler !== "function") {
+      throw new ProjectError(`the default export of the Worker has no ${name}()`);
+    }
+    return isClass
+      ? handler.call(instance, event)
+      : handler.call(instance, event, this.#env, context);
+  }
+
+  async handleQueue(queue: string, messages: readonly MessageInit[]): Promise<QueueResult> {
+    const batch = new MessageBatch(queue, messages);
+    const context = new ExecutionContext();
+    await this.handle("queue", batch, context);
+    return finishBatch(batch, context);
+  }
+
+  async readRpcProperty(key: string): Promise<{ instance: object; value: unknown }> {
+    const worker = await this.#defaultExport();
+    if (typeof worker !== "function") {
+      throw new TypeError("Expected default export to be a subclass of `WorkerEntrypoint` for RPC");
+    }
+    const instance = this.#createInstance(worker, new ExecutionContext());
+    return { instance, value: readRpcProperty(instance, key) };
+  }
+
+  #createInstance(Class: Function, context: ExecutionContext): object {
+    const instance: unknown = Reflect.construct(Class, [context, this.#env]);
+    if (instance instanceof WorkerEntrypoint) return instance;
+    throw new TypeError("Expected default export to be a subclass of `WorkerEntrypoint`");
+  }
+
+  async #defaultExport(): Promise<unknown> {
+    return Object(await this.#load()).default;
+  }
+}
+
+/** The binding of a test to the Worker of its project. */
+function createSelf(worker: MainWorker): object {
+  class Fetcher {
+    async fetch(...args: ConstructorParameters<typeof Request>): Promise<unknown> {
+      const context = new ExecutionContext();
+      const response = await worker.handle("fetch", new Request(...args), context);
+      await context.settle();
+      return response;
+    }
+
+    async queue(queue: string, messages: readonly MessageInit[]): Promise<QueueResult> {
+      return worker.handleQueue(queue, messages);
+    }
+
+    async scheduled(options?: ScheduledOptions) {
+      const context = new ExecutionContext();
+      await worker.handle("scheduled", new ScheduledController(options), context);
+      await context.settle();
+      return { outcome: "ok", noRetry: false };
+    }
+  }
+  return createStub(Fetcher, (key) => ({
+    read: () => transfer(async () => (await worker.readRpcProperty(key)).value),
+    call: (args) => {
+      const copies = args.map((arg) => toRpcValue(arg));
+      return transfer(async () => {
+        const { instance, value } = await worker.readRpcProperty(key);
+        if (typeof value !== "function") {
+          throw new TypeError(`${JSON.stringify(key)} is not a function.`);
+        }
+        return value.apply(instance, copies) as unknown;
+      });
+    },
+  }));
+}
+
+/** The module `cloudflare:test`, as vitest-pool-workers gives it to a test file. */
+export const createCloudflareTest = (env: object, worker: MainWorker) => ({
+  env,
+  SELF: createSelf(worker),
+  applyD1Migrations,
+  createExecutionContext: () => new ExecutionContext(),
+  waitOnExecutionContext: (context: ExecutionContext) => context.settle(),
+  createScheduledController: (options?: ScheduledOptions) => new ScheduledController(options),
+  createMessageBatch: (queue: string, messages: readonly MessageInit[]) =>
+    new MessageBatch(queue, messages),
+  getQueueResult,
+  ...durableObjectHelpers,
+});

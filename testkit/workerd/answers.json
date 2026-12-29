@@ -1,0 +1,864 @@
+{
+  "cache": {
+    "c none": "none",
+    "c no header": "none",
+    "c max-age": [200, "HIT", "v"],
+    "c open": ["undefined", "object"],
+    "c delete": [true, false, "none"],
+    "c no-store": "none",
+    "c private": "none",
+    "c cookie": "none",
+    "c expires": [200, "HIT", "v"],
+    "c s-maxage": [200, "HIT", "v"],
+    "c zero": "none",
+    "c 404": [404, "HIT", "v"],
+    "c 500": "none",
+    "c vary": {
+      "error": "TypeError: Cannot cache response with 'Vary: *' header."
+    },
+    "c 206": {
+      "error": "TypeError: Cannot cache response to a range request (206 Partial Content)."
+    },
+    "c public": "none",
+    "c no-cache": "none",
+    "c etag": "none",
+    "c last-modified": [200, "HIT", "v"],
+    "c post put": {
+      "error": "TypeError: Cannot cache response to non-GET request."
+    },
+    "c post match": "none",
+    "c ignore": ["object", "undefined", "object"],
+    "c range": [206, "v"],
+    "c if-none": 304,
+    "c next test": "undefined"
+  },
+  "durableObject": {
+    "id": [
+      64,
+      "one",
+      true,
+      false,
+      true,
+      "undefined",
+      "undefined",
+      "DurableObjectId",
+      "DurableObject",
+      "one",
+      true
+    ],
+    "bad id": {
+      "error": "TypeError: Invalid Durable Object ID: must be 64 hex digits"
+    },
+    "other id": {
+      "error": "TypeError: Durable Object ID is not valid for this namespace."
+    },
+    "rpc": 2,
+    "rpc again": 5,
+    "getter": 42,
+    "field": {
+      "error": "TypeError: The RPC receiver's prototype does not implement \"field\", but the receiver instance does.\nOnly properties and methods defined on the prototype can be accessed over RPC.\nEnsure properties are declared like `get field() { ... }` instead of `field = ...`,\nand methods are declared like `field() { ... }` instead of `field = () => { ... }`."
+    },
+    "no method": {
+      "error": "TypeError: The RPC receiver does not implement \"nope\"."
+    },
+    "no property": {
+      "error": "TypeError: The RPC receiver does not implement \"nope\"."
+    },
+    "own value call": {
+      "error": "TypeError: The RPC receiver's prototype does not implement \"slowAdd\", but the receiver instance does.\nOnly properties and methods defined on the prototype can be accessed over RPC.\nEnsure properties are declared like `get slowAdd() { ... }` instead of `slowAdd = ...`,\nand methods are declared like `slowAdd() { ... }` instead of `slowAdd = () => { ... }`."
+    },
+    "cloned": [
+      {
+        "n": 1
+      },
+      {
+        "a": {
+          "n": 1,
+          "changed": true
+        },
+        "when": {
+          "date": 5
+        },
+        "map": {
+          "map": [[1, 2]]
+        }
+      }
+    ],
+    "rpc error": {
+      "error": "RangeError: bad range"
+    },
+    "error class": [true, true, "RangeError"],
+    "not cloneable": {
+      "error": "DataCloneError: Symbol(x) could not be cloned."
+    },
+    "send symbol": {
+      "error": "DataCloneError: Symbol(x) could not be cloned."
+    },
+    "returned function": ["function", 8],
+    "me": [64, null, "object"],
+    "no fetch": {
+      "error": "TypeError: Room exported by src/index.ts does not define a `fetch()` method"
+    },
+    "race": [1, 2, 3],
+    "instance": [true, 1, "own", true, "undefined", "DurableObjectState", ["created", "n", "r"]],
+    "run throws": {
+      "error": "TypeError: inside"
+    },
+    "two instances": [6, 1],
+    "ids": [[true, "undefined"]],
+    "old fetch": "POST/pathb",
+    "old rpc": {
+      "error": "TypeError: Expected Old exported by src/index.ts be a subclass of `DurableObject` for RPC"
+    },
+    "getByName": 6,
+    "env module": [true, "object"],
+    "jurisdiction": "function"
+  },
+  "kv": {
+    "put": "undefined",
+    "get": "1",
+    "get missing": null,
+    "json": {
+      "x": [1]
+    },
+    "json opt": {
+      "x": [1]
+    },
+    "buf": "héy",
+    "ab": {
+      "buffer": [104, 101, 121]
+    },
+    "stream": "streamed",
+    "number": "5",
+    "empty": "",
+    "bad json": {
+      "error": "SyntaxError: Unexpected token 'h', \"héy\" is not valid JSON"
+    },
+    "bad type": {
+      "error": "TypeError: Unknown response type. Possible types are \"text\", \"arrayBuffer\", \"json\", and \"stream\"."
+    },
+    "meta": {
+      "value": "m",
+      "metadata": {
+        "k": 1
+      },
+      "cacheStatus": null
+    },
+    "meta missing": {
+      "value": null,
+      "metadata": null,
+      "cacheStatus": null
+    },
+    "meta json": {
+      "value": {
+        "x": [1]
+      },
+      "metadata": null,
+      "cacheStatus": null
+    },
+    "bulk": {
+      "map": [
+        ["a", "1"],
+        ["zz", null]
+      ]
+    },
+    "bulk json": {
+      "map": [
+        [
+          "json",
+          {
+            "x": [1]
+          }
+        ]
+      ]
+    },
+    "bulk meta": {
+      "map": [
+        [
+          "meta",
+          {
+            "value": "m",
+            "metadata": {
+              "k": 1
+            }
+          }
+        ],
+        [
+          "a",
+          {
+            "value": "1",
+            "metadata": null
+          }
+        ],
+        ["zz", null]
+      ]
+    },
+    "bulk none": {
+      "error": "Error: KV GET_BULK failed: 400 You must request a minimum of 1 key"
+    },
+    "list": {
+      "keys": [
+        {
+          "name": "a"
+        },
+        {
+          "name": "ab"
+        },
+        {
+          "name": "buf"
+        },
+        {
+          "name": "empty"
+        },
+        {
+          "name": "json"
+        },
+        {
+          "name": "meta",
+          "expiration": 100,
+          "metadata": {
+            "k": 1
+          }
+        },
+        {
+          "name": "number"
+        },
+        {
+          "name": "stream"
+        }
+      ],
+      "list_complete": true,
+      "cacheStatus": null
+    },
+    "list prefix": {
+      "keys": [
+        {
+          "name": "a"
+        },
+        {
+          "name": "ab"
+        }
+      ],
+      "list_complete": true,
+      "cacheStatus": null
+    },
+    "list pages": [["a", "ab"], false, "string", ["buf", "empty"]],
+    "list limit 0": 8,
+    "list limit big": {
+      "error": "Error: KV GET failed: 400 Invalid key_count_limit of 2000. Please specify an integer less than 1000."
+    },
+    "delete": "undefined",
+    "after delete": null,
+    "delete missing": "undefined",
+    "empty key": {
+      "error": "TypeError: Key name cannot be empty."
+    },
+    "put empty key": {
+      "error": "TypeError: Key name cannot be empty."
+    },
+    "dot": {
+      "error": "TypeError: \".\" is not allowed as a key name."
+    },
+    "put dots": {
+      "error": "TypeError: \"..\" is not allowed as a key name."
+    },
+    "delete dot": {
+      "error": "TypeError: \".\" is not allowed as a key name."
+    },
+    "delete empty": {
+      "error": "TypeError: Key name cannot be empty."
+    },
+    "long key": {
+      "error": "Error: KV GET failed: 414 UTF-8 encoded length of 513 exceeds key length limit of 512."
+    },
+    "put long": {
+      "error": "Error: KV PUT failed: 414 UTF-8 encoded length of 513 exceeds key length limit of 512."
+    },
+    "ttl 10": {
+      "error": "Error: KV PUT failed: 400 Invalid expiration_ttl of 10. Expiration TTL must be at least 60."
+    },
+    "ttl 0": {
+      "error": "Error: KV PUT failed: 400 Invalid expiration_ttl of 0. Please specify integer greater than 0."
+    },
+    "ttl NaN": {
+      "error": "Error: KV PUT failed: 400 Invalid expiration_ttl of 0. Please specify integer greater than 0."
+    },
+    "exp past": {
+      "error": "Error: KV PUT failed: 400 Invalid expiration of 5. Please specify integer greater than the current number of seconds since the UNIX epoch."
+    },
+    "big meta": {
+      "error": "Error: KV PUT failed: 413 Metadata length of 1102 exceeds limit of 1024."
+    },
+    "cache ttl": {
+      "error": "Error: KV GET failed: 400 Invalid cache_ttl of 5. Cache TTL must be at least 60."
+    },
+    "put object": {
+      "error": "TypeError: KV put() accepts only strings, ArrayBuffers, ArrayBufferViews, and ReadableStreams as values."
+    },
+    "put undefined": "undefined",
+    "put null": "null",
+    "order": ["o/1", "o/B", "o/_", "o/b", "o/é"],
+    "classes": [
+      "KvNamespace",
+      "WorkerQueue",
+      "DurableObjectNamespace",
+      ["DEAD", "JOBS", "KV", "NOBODY", "OLD", "ROOM"]
+    ]
+  },
+  "limits": {
+    "key long": "undefined",
+    "key long old": "undefined",
+    "key empty": 1,
+    "value big": {
+      "error": "Error: string or blob too big: SQLITE_TOOBIG"
+    },
+    "value big old": "undefined",
+    "value ok old": "undefined",
+    "many": "undefined",
+    "many old": "undefined",
+    "many get": 129,
+    "many get old": {
+      "map": [
+        ["m0", 0],
+        ["m1", 1],
+        ["m10", 10],
+        ["m100", 100],
+        ["m101", 101],
+        ["m102", 102],
+        ["m103", 103],
+        ["m104", 104],
+        ["m105", 105],
+        ["m106", 106],
+        ["m107", 107],
+        ["m108", 108],
+        ["m109", 109],
+        ["m11", 11],
+        ["m110", 110],
+        ["m111", 111],
+        ["m112", 112],
+        ["m113", 113],
+        ["m114", 114],
+        ["m115", 115],
+        ["m116", 116],
+        ["m117", 117],
+        ["m118", 118],
+        ["m119", 119],
+        ["m12", 12],
+        ["m120", 120],
+        ["m121", 121],
+        ["m122", 122],
+        ["m123", 123],
+        ["m124", 124],
+        ["m125", 125],
+        ["m126", 126],
+        ["m127", 127],
+        ["m128", 128],
+        ["m13", 13],
+        ["m14", 14],
+        ["m15", 15],
+        ["m16", 16],
+        ["m17", 17],
+        ["m18", 18],
+        ["m19", 19],
+        ["m2", 2],
+        ["m20", 20],
+        ["m21", 21],
+        ["m22", 22],
+        ["m23", 23],
+        ["m24", 24],
+        ["m25", 25],
+        ["m26", 26],
+        ["m27", 27],
+        ["m28", 28],
+        ["m29", 29],
+        ["m3", 3],
+        ["m30", 30],
+        ["m31", 31],
+        ["m32", 32],
+        ["m33", 33],
+        ["m34", 34],
+        ["m35", 35],
+        ["m36", 36],
+        ["m37", 37],
+        ["m38", 38],
+        ["m39", 39],
+        ["m4", 4],
+        ["m40", 40],
+        ["m41", 41],
+        ["m42", 42],
+        ["m43", 43],
+        ["m44", 44],
+        ["m45", 45],
+        ["m46", 46],
+        ["m47", 47],
+        ["m48", 48],
+        ["m49", 49],
+        ["m5", 5],
+        ["m50", 50],
+        ["m51", 51],
+        ["m52", 52],
+        ["m53", 53],
+        ["m54", 54],
+        ["m55", 55],
+        ["m56", 56],
+        ["m57", 57],
+        ["m58", 58],
+        ["m59", 59],
+        ["m6", 6],
+        ["m60", 60],
+        ["m61", 61],
+        ["m62", 62],
+        ["m63", 63],
+        ["m64", 64],
+        ["m65", 65],
+        ["m66", 66],
+        ["m67", 67],
+        ["m68", 68],
+        ["m69", 69],
+        ["m7", 7],
+        ["m70", 70],
+        ["m71", 71],
+        ["m72", 72],
+        ["m73", 73],
+        ["m74", 74],
+        ["m75", 75],
+        ["m76", 76],
+        ["m77", 77],
+        ["m78", 78],
+        ["m79", 79],
+        ["m8", 8],
+        ["m80", 80],
+        ["m81", 81],
+        ["m82", 82],
+        ["m83", 83],
+        ["m84", 84],
+        ["m85", 85],
+        ["m86", 86],
+        ["m87", 87],
+        ["m88", 88],
+        ["m89", 89],
+        ["m9", 9],
+        ["m90", 90],
+        ["m91", 91],
+        ["m92", 92],
+        ["m93", 93],
+        ["m94", 94],
+        ["m95", 95],
+        ["m96", 96],
+        ["m97", 97],
+        ["m98", 98],
+        ["m99", 99]
+      ]
+    },
+    "many delete": 129,
+    "old sql": {
+      "error": "Error: SQL is not enabled for this Durable Object class. To enable it, change `new_classes` to `new_sqlite_classes` within the 'migrations' field in your wrangler.jsonc or wrangler.toml file. If using workerd directly,set `enableSql = true` in your workerd config for the class. Note that this change cannot be made after the class is already deployed to production."
+    },
+    "old size": {
+      "error": "Error: SQL is not enabled for this Durable Object class. To enable it, change `new_classes` to `new_sqlite_classes` within the 'migrations' field in your wrangler.jsonc or wrangler.toml file. If using workerd directly,set `enableSql = true` in your workerd config for the class. Note that this change cannot be made after the class is already deployed to production."
+    },
+    "old kv": "object",
+    "old txsync": 1,
+    "txsync async": 1,
+    "kv api": [
+      {
+        "a": 1
+      },
+      "undefined",
+      [
+        [
+          "z",
+          {
+            "a": 1
+          }
+        ]
+      ],
+      true,
+      false
+    ],
+    "list bad limit": {
+      "error": "TypeError: List limit must be positive."
+    },
+    "list both": {
+      "error": "TypeError: list() cannot be called with both start and startAfter values."
+    },
+    "get number": "undefined",
+    "put no value": {
+      "error": "TypeError: put() called with undefined value."
+    },
+    "alarm past": "number",
+    "alarm bad": {
+      "error": "TypeError: The value cannot be converted because it is not a valid Date."
+    },
+    "alarm no handler": "undefined",
+    "size": 8192,
+    "block": ["Error", "blocked", "Error", false, null, null, null, "string"],
+    "after block": "ok",
+    "order": {
+      "map": [
+        ["1", 1],
+        ["B", 1],
+        ["_", 1],
+        ["b", 1],
+        ["created", 1],
+        ["é", 1]
+      ]
+    }
+  },
+  "queue": {
+    "scheduled": "* * * * *|1000",
+    "batch result": {
+      "outcome": "ok",
+      "retryBatch": {
+        "retry": false
+      },
+      "ackAll": false,
+      "retryMessages": [
+        {
+          "msgId": "1"
+        }
+      ],
+      "explicitAcks": []
+    },
+    "batch seen": [
+      [
+        "jobs",
+        [
+          ["string", 1, true, 1, "bad"],
+          [
+            "string",
+            1,
+            true,
+            2,
+            {
+              "a": 1
+            }
+          ]
+        ]
+      ]
+    ],
+    "batch no ts": {
+      "error": "TypeError: Incorrect type for the 'timestamp' field on 'ServiceBindingQueueMessage': the provided value is not of type 'date'."
+    },
+    "batch props": [
+      "q",
+      ["queue", "messages"],
+      {
+        "class": "Promise"
+      }
+    ],
+    "batch ackall": {
+      "outcome": "ok",
+      "retryBatch": {
+        "retry": true
+      },
+      "ackAll": false,
+      "retryMessages": [],
+      "explicitAcks": ["1"]
+    },
+    "send": "undefined",
+    "send text": "undefined",
+    "delivered": [
+      [
+        "jobs",
+        [
+          [
+            "string",
+            32,
+            true,
+            1,
+            {
+              "a": "1970-01-01T00:00:00.001Z",
+              "m": {}
+            }
+          ],
+          ["string", 32, true, 1, "t"]
+        ]
+      ]
+    ],
+    "sendBatch": "undefined",
+    "batched": [
+      [
+        "jobs",
+        [
+          ["string", 32, true, 1, 1],
+          ["string", 32, true, 1, 2],
+          ["string", 32, true, 1, 3]
+        ]
+      ],
+      ["jobs", [["string", 32, true, 1, 4]]]
+    ],
+    "retried then dead": [
+      ["jobs", [["string", 32, true, 1, "bad"]]],
+      ["jobs", [["string", 32, true, 2, "bad"]]],
+      ["dead", [["string", 32, true, 1, "bad"]]]
+    ],
+    "thrown": [
+      ["dead", [["string", 32, true, 2, "bad"]]],
+      [
+        "jobs",
+        [
+          ["string", 32, true, 1, "throw"],
+          ["string", 32, true, 1, "fine"]
+        ]
+      ],
+      ["dead", [["string", 32, true, 3, "bad"]]],
+      [
+        "jobs",
+        [
+          ["string", 32, true, 2, "throw"],
+          ["string", 32, true, 2, "fine"]
+        ]
+      ]
+    ],
+    "nobody": "undefined",
+    "not text": {
+      "error": "TypeError: Content Type \"text\" requires a value of type string, but received: object"
+    },
+    "bad content type": {
+      "error": "TypeError: Unsupported queue message content type: xml"
+    },
+    "empty batch": {
+      "error": "TypeError: sendBatch() requires at least one message"
+    }
+  },
+  "rpc": {
+    "custom": ["Error", "Custom: mine", "Error", false, null, true, null, "string"],
+    "text": ["Error", "just text", "Error", false, null, true, null, "string"],
+    "object": ["Error", "#<Object>", "Error", false, null, true, null, "string"],
+    "dom": ["AbortError", "dom", "DOMException", false, null, true, null, "string"],
+    "cause": ["TypeError", "outer", "TypeError", false, null, true, null, "string"],
+    "plain class": {
+      "error": "DataCloneError: Could not serialize object of type \"Plain\". This type does not support serialization."
+    },
+    "nested": [7, [1]],
+    "pipeline": 7,
+    "pipeline value": [1],
+    "target": [
+      1,
+      2,
+      2,
+      [
+        "TypeError",
+        "The RPC receiver does not implement the method \"n\".",
+        "TypeError",
+        false,
+        null,
+        true,
+        null,
+        "string"
+      ]
+    ],
+    "target pipeline": 1,
+    "response": [201, "body"],
+    "callback": 21,
+    "nothing": "undefined",
+    "private": "p",
+    "echo": [
+      {
+        "date": 1
+      },
+      {
+        "class": "Set"
+      },
+      "x",
+      null,
+      "undefined",
+      true,
+      {
+        "class": "Uint8Array"
+      },
+      {
+        "map": [
+          [
+            "a",
+            {
+              "b": 1
+            }
+          ]
+        ]
+      }
+    ],
+    "echo error": ["RangeError", "r", true],
+    "send class": ["Error", "x", "Error"],
+    "typeof stub.x": ["function", "object", true, "[object DurableObject]"],
+    "then": "undefined",
+    "alarm by rpc": {
+      "error": "TypeError: 'alarm' is a reserved method and cannot be called over RPC."
+    },
+    "constructor by rpc": "DurableObject",
+    "toString by rpc": false,
+    "frozen": {
+      "error": "DataCloneError: Could not serialize object of type \"Object\". This type does not support serialization."
+    },
+    "args": "undefined"
+  },
+  "storage": {
+    "ids next test": 0,
+    "n next test": 1,
+    "created next test": 1,
+    "kv next test": null,
+    "storage": {
+      "error": "TypeError: Failed to execute 'runInDurableObject': parameter 1 is not of type 'DurableObjectStub'."
+    },
+    "s put many": "undefined",
+    "s get many": {
+      "map": [
+        ["a", 1],
+        [
+          "b",
+          {
+            "d": {
+              "date": 3
+            }
+          }
+        ]
+      ]
+    },
+    "s get": "undefined",
+    "s list": {
+      "map": [["c/2", 2]]
+    },
+    "s range": {
+      "map": [
+        [
+          "b",
+          {
+            "d": {
+              "date": 3
+            }
+          }
+        ],
+        ["c/1", 1]
+      ]
+    },
+    "s after": {
+      "map": [
+        ["c/1", 1],
+        ["c/2", 2]
+      ]
+    },
+    "s copy": {
+      "x": 1
+    },
+    "s delete": [true, false, 1],
+    "s undefined": {
+      "error": "TypeError: put() called with undefined value."
+    },
+    "s symbol": {
+      "error": "DataCloneError: Symbol(x) could not be cloned."
+    },
+    "s fn": {
+      "error": "DataCloneError: () => 1 could not be cloned."
+    },
+    "s tx": "done",
+    "s tx throws": {
+      "error": "Error: no"
+    },
+    "s tx after": 1,
+    "s tx rollback": "undefined",
+    "s tx after rollback": 1,
+    "s txsync": {
+      "n": 0
+    },
+    "q create": [[], 0, 1, []],
+    "q insert": [
+      {
+        "id": 2,
+        "v": "x",
+        "b": {
+          "buffer": [1, 2]
+        }
+      }
+    ],
+    "q one": {
+      "v": "x"
+    },
+    "q one none": {
+      "error": "Error: Expected exactly one result from SQL query, but got no results."
+    },
+    "q one many": {
+      "error": "Error: Expected exactly one result from SQL query, but got multiple results."
+    },
+    "q raw": [
+      [1, "m"],
+      [2, "x"]
+    ],
+    "q iterate": [
+      {
+        "id": 1,
+        "v": "m"
+      },
+      {
+        "id": 2,
+        "v": "x"
+      }
+    ],
+    "q next": [
+      {
+        "done": false,
+        "value": {
+          "id": 1
+        }
+      },
+      {
+        "done": false,
+        "value": {
+          "id": 2
+        }
+      },
+      {
+        "done": true
+      },
+      ["id"]
+    ],
+    "q error": {
+      "error": "Error: no such column: nope: SQLITE_ERROR"
+    },
+    "q syntax": {
+      "error": "Error: near \"SELEC\": syntax error: SQLITE_ERROR"
+    },
+    "q params": {
+      "error": "Error: Wrong number of parameter bindings for SQL query."
+    },
+    "q few params": {
+      "error": "Error: Wrong number of parameter bindings for SQL query."
+    },
+    "q bool": {
+      "x": "true"
+    },
+    "q undefined": {
+      "x": null
+    },
+    "q null": {
+      "x": null
+    },
+    "q bigint": {
+      "error": "TypeError: Cannot convert a BigInt value to a number"
+    },
+    "q begin": {
+      "error": "Error: To execute a transaction, please use the state.storage.transaction() or state.storage.transactionSync() APIs instead of the SQL BEGIN TRANSACTION or SAVEPOINT statements. The JavaScript API is safer because it will automatically roll back on exceptions, and because it interacts correctly with Durable Objects' automatic atomic write coalescing."
+    },
+    "q size": "number",
+    "q cursor class": "Cursor",
+    "q unique": {
+      "error": "Error: UNIQUE constraint failed: q.id: SQLITE_CONSTRAINT"
+    },
+    "q written": [0, 2],
+    "kv sync": "object",
+    "alarm none": null,
+    "alarm set": 60,
+    "alarm delete": null,
+    "deleteAll": [
+      0,
+      false,
+      {
+        "n": 0
+      }
+    ],
+    "run alarm none": true,
+    "run alarm": true,
+    "alarm info": [null, null],
+    "alarm fires": [null, null]
+  }
+}
