@@ -64,6 +64,14 @@ export const needsReact = {
       : "set FFCI_LIBS to a project that has vitest, jsdom and react-dom installed",
 };
 
+/** Skips when vitest's own coverage package, which the coverage here uses too, is not there. */
+export const needsCoverage = {
+  skip:
+    LIBRARIES && fs.existsSync(libraryPath("@vitest/coverage-v8"))
+      ? false
+      : "set FFCI_LIBS to a project that has @vitest/coverage-v8 installed",
+};
+
 /** The first line of a spec's own code, after the imports that every spec gets. */
 export const FIRST_SPEC_LINE = SPEC_IMPORTS.split("\n").length;
 

@@ -18,6 +18,7 @@ export function printReport(report: RunReport, { why = false } = {}): void {
       `NOTE every file ran, because the changes are not known: ${report.selectionProblem}`,
     );
   }
+  for (const limit of report.missedLimits) console.log(`FAIL coverage of ${limit}`);
   if (why) for (const [file, reason] of report.reasons) console.log(`RAN ${file}: ${reason}`);
   const reused = report.files.filter(({ isReused }) => isReused).length;
   if (reused > 0) {

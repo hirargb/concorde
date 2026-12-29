@@ -68,6 +68,10 @@ export interface Esbuild {
     readonly outputFiles: readonly { readonly path: string; readonly text: string }[];
     readonly metafile: { readonly inputs: Readonly<Record<string, unknown>> };
   }>;
+  transform(
+    source: string,
+    options: Readonly<Record<string, unknown>>,
+  ): Promise<{ readonly code: string; readonly map: string }>;
 }
 
 /**

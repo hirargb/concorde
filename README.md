@@ -71,6 +71,24 @@ job joins the reports. It fails when a part is absent, when a file did not run e
 `test.projects` works with folders, patterns, config files and inline configs, with `extends`. A project that needs a plugin or an option
 that this tool lacks runs in vitest, and the others run here.
 
+## Coverage
+
+`--coverage` makes the reports of `test.coverage` in the vitest config and checks its `thresholds`. V8 counts the blocks of the one compiled
+script, and the project's own `@vitest/coverage-v8` converts the counts and writes the reports, so every reporter of vitest works. Before
+that, `src/coverage/originalTree.ts` takes back what esbuild changed to join the modules.
+
+It needs vitest 4 or 5 and a run of all files on one machine. Limits for file patterns and the provider `istanbul` stop the run with an
+error. The positions in the source maps of esbuild and Vite differ a little, so the percentages differ a little too:
+
+| project | tool | statements | functions | branches | lines | time |
+|---|---|---|---|---|---|---|
+| jotai | vitest | 97.20% | 96.08% | 90.31% | 97.31% | 11.6 s |
+| | ffci | 97.20% | 96.08% | 90.31% | 97.31% | 4.4 s |
+| hono | vitest | 97.84% | 97.67% | 95.50% | 97.81% | 12.2 s |
+| | ffci | 97.62% | 97.68% | 94.87% | 97.81% | 7.2 s |
+
+Both ran on the Linux machine of the section "Public projects". Each time is the mean of two runs that took turns.
+
 ## Steps, reports and history
 
 - **Skipped steps.** A step with `"paths": ["src/**", "yarn.lock"]` does not run when it passed before on the same files. The paths must

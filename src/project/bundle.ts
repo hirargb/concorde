@@ -62,7 +62,7 @@ export async function bundle(
   config: ProjectConfig,
   esbuild: Esbuild,
   files: readonly TestFile[],
-  options: { readonly sourceMap?: boolean } = {},
+  options: { readonly sourceMap?: boolean; readonly keepUnusedCode?: boolean } = {},
 ): Promise<Bundle> {
   const rewritten = new Set(
     files.filter(({ needsRewrite }) => needsRewrite).map(({ name }) => path.join(root, name)),
@@ -93,6 +93,7 @@ export async function bundle(
       loader: { ".sql": "text", ".txt": "text", ".html": "text", ".css": "empty" },
       // Turns import() into a call that uses the modules inside the bundle.
       supported: { "dynamic-import": false },
+      ...(options.keepUnusedCode && { treeShaking: false, ignoreAnnotations: true }),
       sourcemap: options.sourceMap ? "external" : false,
       sourcesContent: false,
       logLevel: "silent",

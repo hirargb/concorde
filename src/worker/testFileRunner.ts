@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import * as path from "node:path";
 import * as vm from "node:vm";
 
+import { BlockCounts, type BlockCoverage } from "../coverage/blockCounts.ts";
 import type { History } from "../d1/history.ts";
 import { describeError } from "../errors.ts";
 import { NodePlatform } from "../platforms/nodePlatform.ts";
@@ -75,6 +76,7 @@ export class TestFileRunner {
   readonly #unhandled: unknown[] = [];
   readonly #coverage: FunctionCoverage | null;
   readonly #inputs: InputTracker | null;
+  readonly #counts: BlockCounts | null;
 
   constructor(
     root: string,
@@ -82,7 +84,7 @@ export class TestFileRunner {
     libraries: TestLibraries,
     history: History,
     code: string,
-    trace: boolean,
+    { trace, coverage }: { readonly trace: boolean; readonly coverage: boolean },
   ) {
     this.#root = root;
     this.#config = config;
@@ -93,6 +95,7 @@ export class TestFileRunner {
     const header = `(async function (${BUNDLE_PARAMETERS.join(", ")}) {${start}`;
     this.#coverage = trace ? new FunctionCoverage(BUNDLE_NAME, header.length) : null;
     this.#inputs = trace ? new InputTracker() : null;
+    this.#counts = coverage ? new BlockCounts(BUNDLE_NAME, header.length) : null;
     const wrapped = `${header}${code}\n})`;
     this.#evaluateBundle = new vm.Script(wrapped, { filename: BUNDLE_NAME }).runInThisContext();
     process.on("unhandledRejection", (error) => this.#unhandled.push(error));
@@ -185,6 +188,11 @@ export class TestFileRunner {
   takeTrace(): Trace | null {
     if (!this.#coverage || !this.#inputs) return null;
     return { ranges: this.#coverage.take(), inputs: this.#inputs.take() };
+  }
+
+  /** How often each block ran in all test files so far. */
+  takeCounts(): BlockCoverage | null {
+    return this.#counts?.take() ?? null;
   }
 
   #createRequire(scope: FileScope, { api }: TestFileRun) {

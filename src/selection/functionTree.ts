@@ -69,7 +69,14 @@ export function readSegments(
 
 const isInstalled = (name: string) => name.includes("node_modules/") || name === RUNTIME;
 
-function splitIntoPieces(code: string, modules: readonly string[], parse: Parse): Piece[] {
+interface ModuleRange {
+  readonly name: string;
+  readonly start: number;
+  readonly end: number;
+}
+
+/** Where the code of each module is in the bundle. */
+export function findModules(code: string, modules: readonly string[]): ModuleRange[] {
   const known = new Set(modules);
   // A line inside a text can look like the start of a module, but it rarely has the name of one.
   const marks = [
@@ -82,7 +89,13 @@ function splitIntoPieces(code: string, modules: readonly string[], parse: Parse)
     throw new Error("the bundle has two modules with one name");
   }
   return marks.map(({ index: start, name }, at) => {
-    const text = code.slice(start, marks[at + 1]?.index);
+    return { name, start, end: marks[at + 1]?.index ?? code.length };
+  });
+}
+
+function splitIntoPieces(code: string, modules: readonly string[], parse: Parse): Piece[] {
+  return findModules(code, modules).map(({ name, start, end }) => {
+    const text = code.slice(start, end);
     return { name, start, text, program: isInstalled(name) ? null : parse(text) };
   });
 }
