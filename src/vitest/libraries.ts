@@ -1,4 +1,5 @@
-import { importFromVitest } from "../projectRequire.ts";
+import { importFromVitest, requireFromVitest } from "../projectRequire.ts";
+import { loadBundledLibraries } from "./bundledLibraries.ts";
 import type { AssertionPlugin, SnapshotLibrary } from "./snapshots.ts";
 import type { TitleFormat } from "./titles.ts";
 
@@ -89,33 +90,70 @@ export const NO_ASSERTIONS: MatcherState = {
   expectedAssertionsNumber: null,
 };
 
-/** Loads vitest's own matchers and spies from the project, so they behave as they do in vitest. */
-export async function loadTestLibraries(root: string): Promise<TestLibraries> {
+/** The parts of vitest that this project uses, from any version of it. */
+interface VitestParts {
+  readonly library: Omit<
+    ExpectLibrary,
+    "JestExtend" | "JestChaiExpect" | "JestAsymmetricMatchers" | "ChaiStyleAssertions" | "chai"
+  >;
+  readonly spies: SpyExports;
+  readonly snapshot: SnapshotLibrary;
+  readonly chai: Chai;
+  readonly expectTypeOf: unknown;
+  readonly titles: TitleFormat;
+}
+
+async function loadPackages(root: string): Promise<VitestParts> {
   const load = (name: string) => importFromVitest(root, name);
   // Vitest 4 moved these functions to a file of their own.
   const loadTitles = () => load("@vitest/utils/display").catch(() => load("@vitest/utils"));
-  const [library, spies, snapshot, environment, chaiExports, expectType, titles]: [
-    ExpectLibrary,
-    SpyExports,
-    Pick<SnapshotLibrary, "SnapshotClient" | "stripSnapshotIndentation" | "addSerializer">,
-    Pick<SnapshotLibrary, "NodeSnapshotEnvironment">,
-    Chai,
-    { readonly expectTypeOf: unknown },
-    TitleFormat,
-  ] = await Promise.all([
-    load("@vitest/expect"),
-    load("@vitest/spy"),
-    load("@vitest/snapshot"),
-    load("@vitest/snapshot/environment"),
-    load("chai"),
-    load("expect-type"),
-    loadTitles(),
-  ]);
-  const chai = library.chai ?? chaiExports;
+  const [library, spies, snapshot, environment, chaiExports, expectType, titles] =
+    await Promise.all([
+      load("@vitest/expect"),
+      load("@vitest/spy"),
+      load("@vitest/snapshot"),
+      load("@vitest/snapshot/environment"),
+      load("chai"),
+      load("expect-type"),
+      loadTitles(),
+    ]);
+  const chai: Chai = library.chai ?? chaiExports;
   chai.use(library.JestExtend);
   chai.use(library.JestChaiExpect);
   if (library.ChaiStyleAssertions) chai.use(library.ChaiStyleAssertions);
   chai.use(library.JestAsymmetricMatchers);
+  const { expectTypeOf } = expectType;
+  return { library, spies, snapshot: { ...snapshot, ...environment }, chai, expectTypeOf, titles };
+}
+
+/** Vitest 5 shortens long values in titles, and shows a text without quotes. */
+const TITLE_LENGTH = 40;
+
+async function loadVitest5(root: string): Promise<VitestParts> {
+  const parts = await loadBundledLibraries(root);
+  const { index, spies, format, inspect, truncateString } = parts;
+  return {
+    library: parts,
+    spies,
+    snapshot: parts,
+    // It already has the matchers of vitest, because index.js adds them.
+    chai: index.chai,
+    expectTypeOf: index.expectTypeOf,
+    titles: {
+      format: (template, ...values) => format([template, ...values], { truncate: TITLE_LENGTH }),
+      objDisplay: (value) =>
+        typeof value === "string"
+          ? truncateString(value, TITLE_LENGTH)
+          : inspect(value, { truncate: TITLE_LENGTH }),
+    },
+  };
+}
+
+/** Loads vitest's own matchers and spies from the project, so they behave as they do in vitest. */
+export async function loadTestLibraries(root: string): Promise<TestLibraries> {
+  const { version } = requireFromVitest(root)("vitest/package.json");
+  const { library, spies, snapshot, chai, expectTypeOf, titles } =
+    Number.parseInt(version, 10) >= 5 ? await loadVitest5(root) : await loadPackages(root);
 
   const check = (value: unknown, message?: string) => {
     expect.setState({ assertionCalls: expect.getState().assertionCalls + 1 });
@@ -139,14 +177,14 @@ export async function loadTestLibraries(root: string): Promise<TestLibraries> {
   return {
     expect,
     spies: toSpyLibrary(spies),
-    snapshots: { ...snapshot, ...environment },
+    snapshots: snapshot,
     titles,
     isEqual: (a, b) => library.equals(a, b, testers),
     addAssertions: (plugin) => chai.use(plugin),
     passThrough: {
       chai,
       assert: chai.assert,
-      expectTypeOf: expectType.expectTypeOf,
+      expectTypeOf,
       assertType: () => {},
     },
   };

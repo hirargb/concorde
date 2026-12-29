@@ -5,16 +5,12 @@ import * as path from "node:path";
 import { ProjectError } from "../errors.ts";
 import { requireFromVitest } from "../projectRequire.ts";
 import type { ProjectConfig } from "./config.ts";
-import { findReloads, needsVitest } from "./moduleReloads.ts";
+import { type ModuleUse, readModuleUse } from "./moduleReloads.ts";
 
-export interface TestFile {
+export interface TestFile extends ModuleUse {
   /** Relative to the root of the project. */
   readonly name: string;
   readonly environment: string;
-  /** The file replaces modules. That is not possible inside one script. */
-  readonly needsVitest: boolean;
-  /** The modules that the file imports again after vi.resetModules(). */
-  readonly reloads: readonly string[];
   /** Changes when the text of the file changes. */
   readonly hash: string;
 }
@@ -53,8 +49,7 @@ export function findTestFiles(root: string, config: ProjectConfig): TestFile[] {
       return {
         name,
         environment: environmentOf(file, source, config),
-        needsVitest: needsVitest(source),
-        reloads: findReloads(source),
+        ...readModuleUse(source),
         hash: hash("sha1", source),
       };
     });

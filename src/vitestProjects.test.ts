@@ -104,6 +104,16 @@ exports[\`wrong stored 1\`] = \`
       it("is not the old one", async () => expect((await import("../src/counter")).next()).toBe(9));
     });
   `,
+  "test/actual.test.ts": `
+    import { expect, it, vi } from "vitest";
+    import { next } from "../src/counter";
+    it("gets the module itself", async () => {
+      const actual = await vi.importActual<typeof import("../src/counter")>(
+        "../src/counter",
+      );
+      expect(actual.next).toBe(next);
+    });
+  `,
   "test/time.test.ts": `
     import { afterEach, expect, it, vi } from "vitest";
     afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });

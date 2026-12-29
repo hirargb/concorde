@@ -1,7 +1,7 @@
 # insanely-fast-ci
 
 Runs a full vitest suite on one warm machine with one compile. It supports Cloudflare Workers (D1, R2) and plain vitest projects (Node,
-jsdom, React), with vitest 3 and 4. No test is skipped and no result is reused from an earlier run. The project has no packages of its
+jsdom, React), with vitest 3, 4 and 5. No test is skipped and no result is reused from an earlier run. The project has no packages of its
 own.
 
 ## How it is fast
@@ -22,7 +22,7 @@ Points 2 to 5 and 7 are for Workers. A plain vitest project gets the one compile
 
 ## Vitest has the last word
 
-- A file that replaces modules (`vi.mock` and similar) runs in vitest, at the same time as the others. `vi.resetModules` works here.
+- A file that replaces modules (`vi.mock` and similar) runs in vitest, at the same time as the others. `vi.resetModules` works here, and so does `vi.importActual` in a file without mocks.
 - A file that failed here and passed in vitest starts in vitest next time, until its text or this tool changes.
 - A file that fails here runs again in vitest, and that result counts. `--no-confirm` turns this off.
 - The output names each file that vitest checked.
@@ -72,19 +72,25 @@ the one deferred test is the only difference. On the faulty copy, vitest fails 2
 
 ### Public projects
 
-30 Dec 2026, same Mac with much other work (load 27 to 33). Median of three alternating rounds, in seconds. The packages were linked from
-another project, so some files cannot load a package. They fail in both runners, and this tool then also runs them in vitest.
+30 Dec 2026, a Linux server with 8 virtual cores that also ran other services. Vitest 5.1.2 (redux: 4.0.5), complete installs from the
+lockfiles, coverage off. Median of three alternating rounds, in seconds, with the check in vitest on.
 
-| | tests | vitest 4.1.5 | vitest, faster option | this tool | without the check in vitest |
-|---|---|---|---|---|---|
-| zod | 2743 | 24.5 | | 7.8 | 6.7 |
-| hono | 5646 | 18.5 | | 8.8 | 11.2 |
-| jotai | 397 | 19.7 | 8.5 (`vmThreads`) | 11.7 | 5.7 |
-| zustand | 239 | 4.9 | 2.7 (`--no-isolate`) | 6.3 | 5.8 |
-| redux | 40 | 1.3 | | 1.6 | 0.9 |
+| | tests | vitest | vitest `--no-isolate` | this tool |
+|---|---|---|---|---|
+| hono | 5889 | 9.10 | 5.19, a test fails | 5.24 |
+| jotai | 434 | 10.67 | 2.95, a test fails | 3.16 |
+| zustand | 298 | 2.78 | 1.76 | 1.92 |
+| redux | 82 | 1.04 | 0.97 | 0.62 |
 
-Every test gives the same result as in vitest. In copies of zod, hono and jotai with 15 seeded faults each, vitest shows 1027 failed tests.
-Without the check in vitest, this tool also fails all 1027. **For a small suite, use vitest itself: this tool is not faster there.**
+`--no-isolate` runs all files in the same modules and globals. This tool gives each file new ones. zustand has one file with `vi.mock`,
+and the start of vitest for that file is most of its time here.
+
+Each test gives the same result as in vitest. One hono file needs the check in vitest, because it spies on a module export. In copies with
+seeded faults, vitest shows 893 failed tests in the files that this tool runs, and this tool fails all 893 without the check. An earlier
+run with vitest 4 and zod, hono and jotai gave the same for 1027 failed tests.
+
+hono ran with its main settings in one project, because this tool does not support `test.projects`. Vite 8 has no esbuild, so jotai needs
+`FFCI_ESBUILD`, the folder of an esbuild package.
 
 Of Cloudflare's own examples, `d1` runs here alone. `basics-unit-integration-self` and `request-mocking` pass with the check in vitest. The
 examples with KV, Durable Objects, queues, WebAssembly, `define` or `globalSetup` stop with an error.

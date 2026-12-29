@@ -7,7 +7,7 @@ import { ProjectError } from "../errors.ts";
 import type { ProjectConfig } from "./config.ts";
 import { type Esbuild, type Plugin, unresolvedImports } from "./esbuild.ts";
 import { expandGlobImports } from "./globImports.ts";
-import { parseReloadKey, reloadKey, rewriteReloads } from "./moduleReloads.ts";
+import { parseReloadKey, reloadKey, rewriteModuleUse } from "./moduleReloads.ts";
 import type { TestFile } from "./testFiles.ts";
 import type { Alias } from "./vitestConfig.ts";
 
@@ -53,8 +53,8 @@ export async function bundle(
   files: readonly TestFile[],
   options: { readonly sourceMap?: boolean } = {},
 ): Promise<Bundle> {
-  const reloading = new Set(
-    files.filter(({ reloads }) => reloads.length > 0).map(({ name }) => path.join(root, name)),
+  const rewritten = new Set(
+    files.filter(({ needsRewrite }) => needsRewrite).map(({ name }) => path.join(root, name)),
   );
   const build = (missing: ReadonlySet<string>) =>
     esbuild.build({
@@ -86,10 +86,10 @@ export async function bundle(
       plugins: [
         externalModules(missing, config.worker ? [] : LOADED_BY_NODE),
         rawImports,
-        ...(reloading.size > 0 ? [reloads] : []),
+        ...(rewritten.size > 0 ? [reloads] : []),
         ...(config.aliases.length > 0 ? [aliases(config.aliases)] : []),
         ...(config.jsxImportSource?.startsWith(".") ? [relativeJsxRuntime(root)] : []),
-        importMeta(config.worker ? /\.(?:spec|test)\.[mc]?tsx?$/ : /\.[mc]?[jt]sx?$/, reloading),
+        importMeta(config.worker ? /\.(?:spec|test)\.[mc]?tsx?$/ : /\.[mc]?[jt]sx?$/, rewritten),
       ],
     });
 
@@ -248,13 +248,13 @@ const relativeJsxRuntime = (root: string): Plugin => ({
 });
 
 /** Declares in each module the names that stand for its import.meta and its CommonJS values. */
-const importMeta = (filter: RegExp, reloading: ReadonlySet<string>): Plugin => ({
+const importMeta = (filter: RegExp, rewritten: ReadonlySet<string>): Plugin => ({
   name: "import-meta",
   setup(build) {
     build.onLoad({ filter }, (args) => {
       const source = fs.readFileSync(args.path, "utf8");
-      const isReloading = reloading.has(args.path);
-      if (!isReloading && !/import\.meta|__dirname|__filename/.test(source)) return undefined;
+      const isRewritten = rewritten.has(args.path);
+      if (!isRewritten && !/import\.meta|__dirname|__filename/.test(source)) return undefined;
       const directory = path.dirname(args.path);
       const names = [
         [IMPORT_META.url, pathToFileURL(args.path).href],
@@ -271,8 +271,8 @@ const importMeta = (filter: RegExp, reloading: ReadonlySet<string>): Plugin => (
       const expanded = source.includes("import.meta.glob")
         ? expandGlobImports(source, args.path)
         : source;
-      const code = isReloading
-        ? rewriteReloads(expanded, args.path, `${BUNDLE_PARAMETERS[1]}.reload`)
+      const code = isRewritten
+        ? rewriteModuleUse(expanded, args.path, `${BUNDLE_PARAMETERS[1]}.reload`)
         : expanded;
       const loader = TYPESCRIPT_LOADERS[path.extname(args.path)] ?? "js";
       return { contents: `${header} ${code}`, loader };
