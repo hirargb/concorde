@@ -8,6 +8,7 @@ import type { PreparedState } from "../d1/preparedState.ts";
 import type { ProjectConfig } from "../project/config.ts";
 import type { TestFile } from "../project/testFiles.ts";
 import { failedFile, type FileResult } from "../results.ts";
+import type { Trace } from "../selection/records.ts";
 import type { ExchangeKind, Exchanges, Reply, StatementPath } from "./protocol.ts";
 
 const WORKER = path.join(import.meta.dirname, "main.ts");
@@ -54,6 +55,8 @@ class WorkerProcess implements Disposable {
 export interface PoolRun {
   readonly results: FileResult[];
   readonly usedPaths: UsedPath[];
+  /** By test file. Empty when nothing was followed. */
+  readonly traces: Map<string, Trace>;
 }
 
 /**
@@ -73,6 +76,7 @@ export class WorkerPool implements Disposable {
 
   /** Never rejects: a state that is not prepared is made again by the files that need it. */
   async prepare(root: string, statementPaths: readonly (readonly string[])[]) {
+    if (this.#workers.length === 0) return [];
     const jobs = divide(
       statementPaths.map((statements, id) => ({ id, statements })),
       this.#workers.length,
@@ -99,17 +103,21 @@ export class WorkerPool implements Disposable {
     states: readonly PreparedState[],
     files: readonly TestFile[],
     fileTimeoutMs: number,
+    trace = false,
   ): Promise<PoolRun> {
+    if (files.length === 0) return { results: [], usedPaths: [], traces: new Map() };
     const script = path.join(this.#directory, "bundle.js");
     fs.writeFileSync(script, code);
     const queue = [...files];
-    const run: PoolRun = { results: [], usedPaths: [] };
+    const run: PoolRun = { results: [], usedPaths: [], traces: new Map() };
 
     const drainQueue = async (worker: WorkerProcess) => {
-      await worker.ask("load", { root, directory: this.#directory, script, config, states });
+      await worker.ask("load", { root, directory: this.#directory, script, config, states, trace });
       for (let file = queue.shift(); file !== undefined; file = queue.shift()) {
         try {
-          run.results.push(await worker.ask("run", file, fileTimeoutMs));
+          const { result, trace } = await worker.ask("run", file, fileTimeoutMs);
+          run.results.push(result);
+          if (trace) run.traces.set(file.name, trace);
         } catch (error) {
           run.results.push(failedFile(file.name, error instanceof Error ? error.message : ""));
           return;

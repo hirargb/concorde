@@ -3,10 +3,16 @@ import type { PreparedState } from "../d1/preparedState.ts";
 import type { ProjectConfig } from "../project/config.ts";
 import type { TestFile } from "../project/testFiles.ts";
 import type { FileResult } from "../results.ts";
+import type { Trace } from "../selection/records.ts";
 
 export interface StatementPath {
   readonly id: number;
   readonly statements: readonly string[];
+}
+
+export interface TracedResult {
+  readonly result: FileResult;
+  readonly trace: Trace | null;
 }
 
 /** What the parent can ask of a worker process, and the reply to each request. */
@@ -32,10 +38,12 @@ export interface Exchanges {
       readonly script: string;
       readonly config: ProjectConfig;
       readonly states: readonly PreparedState[];
+      /** Follow which functions run and which files are read. */
+      readonly trace: boolean;
     };
     readonly reply: null;
   };
-  run: { readonly request: TestFile; readonly reply: FileResult };
+  run: { readonly request: TestFile; readonly reply: TracedResult };
   finish: { readonly request: null; readonly reply: readonly UsedPath[] };
 }
 

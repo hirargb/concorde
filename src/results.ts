@@ -18,6 +18,8 @@ export interface FileResult {
   readonly durationMs: number;
   /** Console lines, kept only when something failed. */
   readonly console: readonly string[];
+  /** The file did not run, because no change affects it. This is the result of its last pass. */
+  readonly isReused?: boolean;
 }
 
 export const failedFile = (file: string, error: string): FileResult => ({

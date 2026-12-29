@@ -7,7 +7,7 @@ import { warmEnvironment } from "../platforms/nodePlatform.ts";
 import type { TestFile } from "../project/testFiles.ts";
 import { failedFile } from "../results.ts";
 import { loadTestLibraries, type TestLibraries } from "../vitest/libraries.ts";
-import type { Exchanges, Reply, Request } from "./protocol.ts";
+import type { Exchanges, Reply, Request, TracedResult } from "./protocol.ts";
 import { TestFileRunner } from "./testFileRunner.ts";
 
 // The same as in vitest, for tests that read a stack.
@@ -32,20 +32,29 @@ async function warm({ root, environments }: Exchanges["warm"]["request"]) {
   return null;
 }
 
-async function load({ root, directory, script, config, states }: Exchanges["load"]["request"]) {
+async function load({
+  root,
+  directory,
+  script,
+  config,
+  states,
+  trace,
+}: Exchanges["load"]["request"]) {
   if (!libraries) throw new Error("load before prepare");
   for (const state of states) adoptState(history, directory, state);
   const code = fs.readFileSync(script, "utf8");
-  runner = new TestFileRunner(root, config, await libraries, history, code);
+  runner = new TestFileRunner(root, config, await libraries, history, code, trace);
   return null;
 }
 
-async function run(file: TestFile) {
+async function run(file: TestFile): Promise<TracedResult> {
   if (!runner) throw new Error("run before load");
   try {
-    return await runner.run(file);
+    const result = await runner.run(file);
+    return { result, trace: runner.takeTrace() };
   } catch (error) {
-    return failedFile(file.name, `harness fault: ${describeError(error)}`);
+    const result = failedFile(file.name, `harness fault: ${describeError(error)}`);
+    return { result, trace: null };
   }
 }
 

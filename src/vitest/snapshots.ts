@@ -1,3 +1,5 @@
+import * as path from "node:path";
+
 import type { TestLibraries } from "./libraries.ts";
 import type { TestIdentity } from "./suite.ts";
 
@@ -51,6 +53,10 @@ const CALL_SITE = Object.assign(new Error("snapshot"), {
     ),
   ].join("\n"),
 });
+
+/** The place where vitest keeps the snapshots of a test file. */
+export const snapshotFile = (file: string) =>
+  path.join(path.dirname(file), "__snapshots__", `${path.basename(file)}.snap`);
 
 /** Connects vitest's snapshots to expect. It compares only: a missing snapshot is a failure. */
 export class Snapshots {

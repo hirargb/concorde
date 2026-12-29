@@ -1,15 +1,16 @@
 import * as os from "node:os";
 
 import { runWithVitest } from "./confirm.ts";
-import { ProjectError } from "./errors.ts";
-import { orderByDuration, readPlan, writePlan } from "./plan.ts";
+import { describeError, ProjectError } from "./errors.ts";
+import { NO_PLAN, orderByDuration, readPlan, writePlan } from "./plan.ts";
 import { bundle } from "./project/bundle.ts";
 import { loadConfig } from "./project/config.ts";
 import { loadEsbuild } from "./project/esbuild.ts";
 import { cacheDirectory, type DeferredTest, readSettings } from "./project/settings.ts";
 import { createLocator } from "./project/sourceLocations.ts";
 import { findTestFiles, type TestFile } from "./project/testFiles.ts";
-import { failedFile, type FileResult, type TestStatus } from "./results.ts";
+import { failedFile, type FileResult, type TestResult, type TestStatus } from "./results.ts";
+import { Selection } from "./selection/selection.ts";
 import { WorkerPool } from "./worker/pool.ts";
 
 export interface RunOptions {
@@ -23,6 +24,8 @@ export interface RunOptions {
   /** Runs the files that failed again with vitest, and uses that result. On by default. */
   readonly confirm?: boolean;
   readonly fileTimeoutMs?: number;
+  /** Leaves out the files that passed before and that no change since then affects. */
+  readonly changed?: boolean;
 }
 
 export interface RunReport {
@@ -31,6 +34,10 @@ export interface RunReport {
   readonly counts: Readonly<Record<TestStatus, number>>;
   /** Entries of workerdOnly whose test passes here now. */
   readonly staleDeferrals: readonly DeferredTest[];
+  /** With `changed`: why every file ran, when the changes could not be read. */
+  readonly selectionProblem: string | null;
+  /** With `changed`: why each file ran. */
+  readonly reasons: ReadonlyMap<string, string>;
   readonly buildMs: number;
   readonly totalMs: number;
 }
@@ -51,6 +58,7 @@ export async function runTests({
   cache = cacheDirectory(root),
   confirm = true,
   fileTimeoutMs = 120_000,
+  changed = false,
 }: RunOptions): Promise<RunReport> {
   const startedAt = performance.now();
   const plan = readPlan(cache);
@@ -67,26 +75,52 @@ export async function runTests({
   const vitestNames = files.filter(isForVitest).map(({ name }) => name);
   // Vitest works on these files while this tool compiles and runs the others.
   const delegated = runWithVitest(root, configFile, vitestNames);
-  // The processes get ready while this one compiles.
-  using pool = new WorkerPool(workers ?? workerCount(own.length));
+  const compiling = bundle(root, config, esbuild, own);
+  const { selection, selectionProblem } = changed
+    ? await select(root, cache, config, await compiling, own)
+    : NO_SELECTION;
+  const reused = selection?.reused ?? [];
+  const reusedNames = new Set(reused.map(fileOf));
+  const chosen = own.filter(({ name }) => !reusedNames.has(name));
+  // Without a selection, the processes get ready while this one compiles.
+  using pool = new WorkerPool(chosen.length === 0 ? 0 : (workers ?? workerCount(chosen.length)));
   const preparing = pool.prepare(root, plan.statementPaths);
-  const warming = preparing.then(() => pool.warm(root, own));
-  const { code } = await bundle(root, config, esbuild, own);
+  const warming = preparing.then(() => pool.warm(root, chosen));
+  const { code } = await compiling;
   const states = await preparing;
   await warming;
   const buildMs = performance.now() - startedAt;
 
-  const ordered = orderByDuration(own, plan);
-  const { results, usedPaths } = await pool.run(root, config, code, states, ordered, fileTimeoutMs);
+  const { results, usedPaths, traces } = await pool.run(
+    root,
+    config,
+    code,
+    states,
+    orderByDuration(chosen, plan),
+    fileTimeoutMs,
+    selection !== null,
+  );
+  const deferrals = workerdOnly.filter(({ file }) => files.some(({ name }) => name === file));
+  const isDeferred = (file: string, test: TestResult) =>
+    deferrals.some((deferral) => deferral.file === file && deferral.test === test.name);
+  // The deferrals are applied to a reused result again.
+  const isExpected = (result: FileResult) =>
+    result.error === null &&
+    result.tests.length > 0 &&
+    result.tests.every((test) => test.status !== "failed" || isDeferred(result.file, test));
+  selection?.save(results.filter(isExpected), traces, files);
 
   let reported: readonly FileResult[] = results;
-  if (reported.some(hasFailure)) {
+  if (!reported.every(isExpected)) {
     // The source map costs time, so it is made only when there is a failure to locate.
     const { sourceMap } = await bundle(root, config, esbuild, own, { sourceMap: true });
     if (sourceMap) reported = locateFailures(reported, createLocator(root, sourceMap));
   }
-  const deferrals = workerdOnly.filter(({ file }) => files.some(({ name }) => name === file));
-  const complete = [...reported, ...completeResults(vitestNames, await delegated)].toSorted(byFile);
+  const complete = [
+    ...reported,
+    ...reused,
+    ...completeResults(vitestNames, await delegated),
+  ].toSorted(byFile);
   const { results: deferred, stale } = applyDeferrals(complete, deferrals);
   const final = confirm ? await confirmFailures(root, configFile, deferred) : deferred;
   if (filter.length === 0) {
@@ -96,7 +130,7 @@ export async function runTests({
     );
     const vitestFiles = files.filter(({ name }) => passedInVitest.has(name));
     const hashes = Object.fromEntries(vitestFiles.map(({ name, hash }) => [name, hash]));
-    writePlan(cache, results, usedPaths, hashes);
+    writePlan(cache, changed ? plan : NO_PLAN, results, usedPaths, hashes);
   }
   const counts = countStatuses(final);
   return {
@@ -104,9 +138,24 @@ export async function runTests({
     files: final,
     counts,
     staleDeferrals: stale,
+    selectionProblem,
+    reasons: selection?.reasons ?? new Map(),
     buildMs,
     totalMs: performance.now() - startedAt,
   };
+}
+
+const NO_SELECTION = { selection: null, selectionProblem: null };
+
+/** A selection that is not possible only costs time: every file runs. */
+async function select(
+  ...args: Parameters<typeof Selection.create>
+): Promise<{ selection: Selection | null; selectionProblem: string | null }> {
+  try {
+    return { selection: await Selection.create(...args), selectionProblem: null };
+  } catch (error) {
+    return { selection: null, selectionProblem: describeError(error) };
+  }
 }
 
 /** A file without tests is a failure: a harness that collects nothing must never look green. */

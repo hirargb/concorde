@@ -30,6 +30,8 @@ export const BUNDLE_PARAMETERS = ["__ffciRequire", "__ffciExports"] as const;
 export interface Bundle {
   readonly code: string;
   readonly sourceMap: string | null;
+  /** The names of the modules, as in the comments above their code. */
+  readonly modules: readonly string[];
 }
 
 /** Large tools for Node that a test uses but that cannot be, or need not be, in a bundle. */
@@ -59,9 +61,11 @@ export async function bundle(
   const build = (missing: ReadonlySet<string>) =>
     esbuild.build({
       stdin: { contents: entrySource(root, config, files), resolveDir: root, loader: "js" },
+      absWorkingDir: root,
       outfile: BUNDLE_NAME,
       bundle: true,
       write: false,
+      metafile: true,
       // The only format in which a module may use await at its top level.
       format: "esm",
       target: "esnext",
@@ -93,7 +97,7 @@ export async function bundle(
       ],
     });
 
-  const { outputFiles } = await build(new Set()).catch((error: unknown) => {
+  const { outputFiles, metafile } = await build(new Set()).catch((error: unknown) => {
     // Only the files that import a missing module may fail, so it is built as a module that throws.
     const missing = unresolvedImports(error);
     if (missing.size === 0) throw new ProjectError(`cannot compile the project: ${String(error)}`);
@@ -101,7 +105,11 @@ export async function bundle(
   });
   const output = (extension: string) =>
     outputFiles.find((file) => file.path.endsWith(extension))?.text ?? null;
-  return { code: output(".js") ?? "", sourceMap: output(".map") };
+  return {
+    code: output(".js") ?? "",
+    sourceMap: output(".map"),
+    modules: Object.keys(metafile.inputs),
+  };
 }
 
 const WORKER_OPTIONS = {
