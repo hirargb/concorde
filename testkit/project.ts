@@ -6,6 +6,11 @@ import type { TestContext } from "node:test";
 /** A folder whose node_modules has vitest, vite and esbuild. This project installs no packages. */
 const LIBRARIES = process.env["FFCI_LIBS"];
 
+function libraryPath(name: string): string {
+  if (!LIBRARIES) throw new Error("FFCI_LIBS is not set");
+  return path.join(LIBRARIES, "node_modules", name);
+}
+
 export const needsLibraries = {
   skip: LIBRARIES ? false : "set FFCI_LIBS to a project that has vitest installed",
 };
@@ -51,6 +56,14 @@ export function createTempDirectory(t: TestContext): string {
   return directory;
 }
 
+/** Skips when the packages for a test in a browser environment are not there. */
+export const needsReact = {
+  skip:
+    LIBRARIES && ["jsdom", "react-dom"].every((name) => fs.existsSync(libraryPath(name)))
+      ? false
+      : "set FFCI_LIBS to a project that has vitest, jsdom and react-dom installed",
+};
+
 /** The first line of a spec's own code, after the imports that every spec gets. */
 export const FIRST_SPEC_LINE = SPEC_IMPORTS.split("\n").length;
 
@@ -60,18 +73,40 @@ export function createProject(
   specs: Readonly<Record<string, string>>,
   files: Readonly<Record<string, string>> = {},
 ): string {
-  if (!LIBRARIES) throw new Error("FFCI_LIBS is not set");
   const root = createTempDirectory(t);
-  for (const directory of ["src", "test", "node_modules"]) fs.mkdirSync(path.join(root, directory));
-  for (const name of ["vitest", "vite", "esbuild", "@vitest", "chai"]) {
-    const library = path.join(LIBRARIES, "node_modules", name);
-    fs.symlinkSync(library, path.join(root, "node_modules", name));
-  }
+  linkLibraries(root, ["vitest", "vite", "esbuild", "@vitest", "chai"]);
   const specFiles = Object.entries(specs).map(([name, body]): [string, string] => [
     `test/${name}.spec.ts`,
     SPEC_IMPORTS + body,
   ]);
   const all = { ...PROJECT_FILES, ...Object.fromEntries(specFiles), ...files };
-  for (const [name, text] of Object.entries(all)) fs.writeFileSync(path.join(root, name), text);
+  writeFiles(root, all);
   return root;
+}
+
+/** Makes a project for plain vitest, without a Worker. */
+export function createVitestProject(
+  t: TestContext,
+  files: Readonly<Record<string, string>>,
+  libraries: readonly string[] = [],
+): string {
+  const root = createTempDirectory(t);
+  linkLibraries(root, ["vitest", "vite", "esbuild", "@vitest", "chai", ...libraries]);
+  writeFiles(root, { "package.json": `{ "type": "module" }`, ...files });
+  return root;
+}
+
+function linkLibraries(root: string, names: readonly string[]): void {
+  fs.mkdirSync(path.join(root, "node_modules"));
+  for (const name of names) {
+    fs.symlinkSync(libraryPath(name), path.join(root, "node_modules", name));
+  }
+}
+
+function writeFiles(root: string, files: Readonly<Record<string, string>>): void {
+  for (const [name, text] of Object.entries(files)) {
+    const file = path.join(root, name);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, text);
+  }
 }

@@ -3,7 +3,15 @@ import type { IsolationScope } from "../isolatedStore.ts";
 import type { TestResult, TestStatus } from "../results.ts";
 import { realTime } from "../virtualClock.ts";
 import { type Expect, NO_ASSERTIONS } from "./libraries.ts";
-import { containsOnly, type Hook, type Suite, type TestCase } from "./suite.ts";
+import {
+  containsOnly,
+  describeSuites,
+  type Hook,
+  type Suite,
+  type TestCase,
+  type TestIdentity,
+  type TestContext,
+} from "./suite.ts";
 
 export interface Isolation {
   push(scope: IsolationScope): void;
@@ -33,12 +41,21 @@ const isCleanup = (value: unknown): value is Cleanup => typeof value === "functi
 /** Runs the collected suites in order, with vitest's rules for hooks and isolation. */
 export class Executor {
   readonly results: TestResult[] = [];
+  /** Problems of a hook that belongs to a suite and not to one test. */
+  readonly suiteErrors: string[] = [];
   readonly #expect: Expect;
   readonly #isolation: Isolation;
+  readonly #beforeTest: (test: TestIdentity) => void;
+  #testCount = 0;
   #onFinished: Cleanup[] = [];
   #onFailed: Cleanup[] = [];
 
-  constructor(expect: Expect, isolation: Isolation) {
+  constructor(
+    expect: Expect,
+    isolation: Isolation,
+    beforeTest: (test: TestIdentity) => void = () => {},
+  ) {
+    this.#beforeTest = beforeTest;
     this.#expect = expect;
     this.#isolation = isolation;
   }
@@ -69,13 +86,14 @@ export class Executor {
       for (const task of suite.tasks) await this.#runTask(task, suites, isSelected);
     } catch (error) {
       // Only a hook throws here: a test reports its own errors.
-      this.#reportAll(suite, parents, "failed", `beforeAll: ${describeError(error)}`);
+      this.suiteErrors.push(`beforeAll: ${describeError(error)}`);
+      this.#reportAll(suite, parents, "skipped", null);
     }
     try {
       await runHooks(suite.afterAll.toReversed(), "afterAll", []);
       for (const cleanup of cleanups.toReversed()) await cleanup();
     } catch (error) {
-      this.#report(titleOf(suites, "afterAll"), "failed", 0, describeError(error));
+      this.suiteErrors.push(`afterAll: ${describeError(error)}`);
     }
     this.#isolation.pop();
   }
@@ -108,25 +126,31 @@ export class Executor {
       }
     };
 
+    const context: TestContext = {
+      expect: this.#expect,
+      task: { name: test.name, suite: describeSuites(suites.slice(1)) },
+      skip: () => {
+        throw SKIP;
+      },
+      onTestFinished: (cleanup: Cleanup) => this.onTestFinished(cleanup),
+      onTestFailed: (cleanup: Cleanup) => this.onTestFailed(cleanup),
+    };
     this.#onFinished = [];
     this.#onFailed = [];
     this.#isolation.push("test");
     await attempt(async () => {
-      this.#expect.setState({ ...NO_ASSERTIONS, currentTestName: title });
-      for (const suite of suites) await runHooks(suite.beforeEach, "beforeEach", cleanups);
-      const context = {
-        expect: this.#expect,
-        task: { name: test.name },
-        skip: () => {
-          throw SKIP;
-        },
-      };
-      await withTimeout(() => test.body(context), test.timeoutMs, "Test");
+      const names = [...suites.slice(1).map((suite) => suite.name), test.name];
+      this.#beforeTest({ id: ++this.#testCount, names });
+      this.#expect.setState({ ...NO_ASSERTIONS, currentTestName: names.join(" > ") });
+      for (const suite of suites) await runHooks(suite.beforeEach, "beforeEach", cleanups, context);
+      const body = () => withTimeout(() => test.body(context), test.timeoutMs, "Test");
+      if (test.mustFail) await mustThrow(body);
+      else await body();
       this.#checkAssertionCount();
     });
     for (const suite of suites.toReversed()) {
       for (const hook of suite.afterEach.toReversed()) {
-        await attempt(() => runHooks([hook], "afterEach", []));
+        await attempt(() => runHooks([hook], "afterEach", [], context));
       }
     }
     for (const cleanup of cleanups.toReversed()) await attempt(cleanup);
@@ -173,9 +197,24 @@ export class Executor {
   }
 }
 
-async function runHooks(hooks: readonly Hook[], kind: string, cleanups: Cleanup[]): Promise<void> {
+async function mustThrow(body: () => Promise<unknown>): Promise<void> {
+  try {
+    await body();
+  } catch (error) {
+    if (error === SKIP) throw error;
+    return;
+  }
+  throw new Error("Expect test to fail");
+}
+
+async function runHooks(
+  hooks: readonly Hook[],
+  kind: string,
+  cleanups: Cleanup[],
+  context?: TestContext,
+): Promise<void> {
   for (const hook of hooks) {
-    const result = await withTimeout(hook.body, hook.timeoutMs, `${kind} hook`);
+    const result = await withTimeout(() => hook.body(context), hook.timeoutMs, `${kind} hook`);
     if (isCleanup(result)) cleanups.push(result);
   }
 }

@@ -1,5 +1,3 @@
-import * as util from "node:util";
-
 import {
   createSuite,
   type HookBody,
@@ -8,6 +6,7 @@ import {
   type Suite,
   type TestBody,
 } from "./suite.ts";
+import { formatTitle, parseTable, type TitleFormat, toTitle } from "./titles.ts";
 
 export interface Timeouts {
   readonly testTimeout: number;
@@ -17,8 +16,11 @@ export interface Timeouts {
 interface TaskOptions {
   readonly timeout?: number;
   readonly skip?: boolean;
+  readonly only?: boolean;
+  readonly todo?: boolean;
+  readonly fails?: boolean;
   readonly retry?: number;
-  readonly concurrent?: boolean;
+  readonly repeats?: number;
 }
 
 type Body = (...args: unknown[]) => unknown;
@@ -28,82 +30,95 @@ type Declare = (mode: Mode, name: string, body: Body, options: TaskOptions) => v
 function parseArguments(first: BodyOrOptions, second: BodyOrOptions) {
   const [body, options] = typeof first === "function" ? [first, second] : [second, first];
   if (body !== undefined && typeof body !== "function") throw new Error("a test needs a function");
-  return {
-    body: body ?? (() => {}),
-    options: typeof options === "number" ? { timeout: options } : Object(options ?? {}),
-  };
+  const parsed: TaskOptions = typeof options === "number" ? { timeout: options } : { ...options };
+  return { body, options: parsed };
 }
 
-/** Builds describe and it with the forms that both have: skip, only, todo, each and the conditions. */
-function withModes(declare: Declare) {
-  const inMode = (mode: Mode) => (name: unknown, first?: BodyOrOptions, second?: BodyOrOptions) => {
-    const { body, options } = parseArguments(first, second);
-    declare(options.skip ? "skip" : mode, String(name), body, options);
+const isTemplate = (rows: unknown): rows is TemplateStringsArray =>
+  Array.isArray(rows) && "raw" in rows;
+
+/** Builds describe and it with the forms that both have, such as skip, only, each and runIf. */
+function withForms(declare: Declare, titles: TitleFormat) {
+  const inMode = (mode: Mode, extra: TaskOptions = {}) => {
+    const add = (name: string, body: Body | undefined, options: TaskOptions) => {
+      const isOff = options.skip || options.todo || !body;
+      const selected = isOff ? "skip" : options.only ? "only" : mode;
+      declare(selected, name, body ?? (() => {}), { ...options, ...extra });
+    };
+    const forEachRow =
+      (call: (body: Body, row: unknown, args: readonly unknown[]) => unknown) =>
+      (rows: readonly unknown[], ...values: unknown[]) =>
+      (name: unknown, first?: BodyOrOptions, second?: BodyOrOptions) => {
+        const { body, options } = parseArguments(first, second);
+        const list = isTemplate(rows) ? parseTable(rows, values) : [...rows];
+        for (const [index, row] of list.entries()) {
+          const title = formatTitle(titles, toTitle(name), Array.isArray(row) ? row : [row], index);
+          add(title, body && ((...args) => call(body, row, args)), options);
+        }
+      };
+    return Object.assign(
+      (name: unknown, first?: BodyOrOptions, second?: BodyOrOptions) => {
+        const { body, options } = parseArguments(first, second);
+        add(toTitle(name), body, options);
+      },
+      {
+        each: forEachRow((body, row) => (Array.isArray(row) ? body(...row) : body(row))),
+        for: forEachRow((body, row, args) => body(row, ...args)),
+      },
+    );
   };
+
   const run = inMode("run");
   const skip = inMode("skip");
-  const each =
-    (rows: readonly unknown[]) => (name: string, first?: BodyOrOptions, second?: BodyOrOptions) => {
-      const { body, options } = parseArguments(first, second);
-      for (const [index, row] of rows.entries()) {
-        const values: readonly unknown[] = Array.isArray(row) ? row : [row];
-        const title = util.format(name.replaceAll("%#", String(index)), ...values);
-        // util.format appends the values that the title does not use.
-        const unused = values.slice(countPlaceholders(name)).map((value) => util.format(value));
-        const ending = unused.length > 0 ? ` ${unused.join(" ")}` : "";
-        declare(
-          "run",
-          title.slice(0, title.length - ending.length),
-          () => body(...values),
-          options,
-        );
-      }
-    };
   return Object.assign(run, {
     skip,
     only: inMode("only"),
-    todo: (name: string) => skip(name),
+    todo: skip,
+    fails: inMode("run", { fails: true }),
+    // One test at a time gives the same result, because a test cannot see which others run.
+    concurrent: inMode("run"),
+    sequential: inMode("run"),
     skipIf: (condition: unknown) => (condition ? skip : run),
     runIf: (condition: unknown) => (condition ? run : skip),
-    each,
   });
 }
 
-const countPlaceholders = (title: string) => title.match(/%[sdifjoOc]/g)?.length ?? 0;
-
-/** Collects the suites and tests that a file declares while it loads. */
+/** Collects the suites and tests that a file declares. */
 export class Collector {
   readonly root = createSuite("", "run");
+  readonly describe: ReturnType<typeof withForms>;
+  readonly it: ReturnType<typeof withForms>;
+  readonly #bodies = new Map<Suite, Body>();
   #current: Suite = this.root;
   #timeouts: Timeouts;
 
-  constructor(timeouts: Timeouts) {
+  constructor(timeouts: Timeouts, titles: TitleFormat) {
     this.#timeouts = timeouts;
+    this.describe = withForms((mode, name, body) => {
+      const suite = createSuite(name, mode);
+      this.#current.tasks.push(suite);
+      this.#bodies.set(suite, body);
+    }, titles);
+    this.it = withForms((mode, name, body: TestBody, options) => {
+      if (options.retry || options.repeats) {
+        throw new Error(`retry and repeats are not supported: ${name}`);
+      }
+      const timeoutMs = options.timeout ?? this.#timeouts.testTimeout;
+      const mustFail = options.fails === true;
+      this.#current.tasks.push({ kind: "test", name, mode, body, timeoutMs, mustFail });
+    }, titles);
   }
 
   setTimeouts(timeouts: Partial<Timeouts>): void {
     this.#timeouts = { ...this.#timeouts, ...timeouts };
   }
 
-  readonly describe = withModes((mode, name, body) => {
-    const suite = createSuite(name, mode);
-    const parent = this.#current;
-    parent.tasks.push(suite);
+  /** Runs the bodies of describe. As in vitest, that is after the file itself has loaded. */
+  async collect(suite: Suite = this.root): Promise<void> {
     this.#current = suite;
-    try {
-      if (body() instanceof Promise) throw new Error(`async describe is not supported: ${name}`);
-    } finally {
-      this.#current = parent;
-    }
-  });
-
-  readonly it = withModes((mode, name, body: TestBody, options) => {
-    if (options.retry || options.concurrent) {
-      throw new Error(`retry and concurrent are not supported: ${name}`);
-    }
-    const timeoutMs = options.timeout ?? this.#timeouts.testTimeout;
-    this.#current.tasks.push({ kind: "test", name, mode, body, timeoutMs });
-  });
+    await this.#bodies.get(suite)?.();
+    for (const task of suite.tasks) if (task.kind === "suite") await this.collect(task);
+  }
 
   hook(kind: HookKind) {
     return (body: HookBody, timeout?: number) => {

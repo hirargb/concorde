@@ -9,7 +9,9 @@ import { runTests } from "../src/runTests.ts";
 
 const MAX_CONSOLE_LINES = 20;
 
-function printFile({ file, tests, error, console: lines }: FileResult): void {
+function printFile({ file, runner, tests, error, console: lines }: FileResult): void {
+  if (runner === "vitest")
+    console.log(`CHECKED with vitest, because ffci cannot run or confirm it: ${file}`);
   if (error) console.log(`FAIL ${file}\n${error}`);
   else if (tests.length === 0) console.log(`FAIL ${file}\nno tests in this file`);
   for (const { name, status, detail } of tests) {
@@ -27,16 +29,24 @@ await runCommand(async () => {
     allowPositionals: true,
     options: {
       root: { type: "string", default: "." },
+      config: { type: "string" },
       workers: { type: "string" },
       json: { type: "string" },
+      "no-confirm": { type: "boolean", default: false },
     },
   });
+  const root = path.resolve(values.root);
+  const json = values.json && path.resolve(values.json);
+  // A config may read files relative to the project, as vitest allows.
+  process.chdir(root);
   const report = await runTests({
-    root: path.resolve(values.root),
+    root,
+    confirm: !values["no-confirm"],
     filter: positionals,
+    ...(values.config !== undefined && { configFile: values.config }),
     ...(values.workers !== undefined && { workers: Number(values.workers) }),
   });
-  if (values.json) fs.writeFileSync(values.json, JSON.stringify(report));
+  if (json) fs.writeFileSync(json, JSON.stringify(report));
 
   report.files.forEach(printFile);
   for (const { file, test } of report.staleDeferrals) {

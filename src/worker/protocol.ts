@@ -1,6 +1,7 @@
 import type { UsedPath } from "../d1/history.ts";
 import type { PreparedState } from "../d1/preparedState.ts";
 import type { ProjectConfig } from "../project/config.ts";
+import type { TestFile } from "../project/testFiles.ts";
 import type { FileResult } from "../results.ts";
 
 export interface StatementPath {
@@ -19,8 +20,14 @@ export interface Exchanges {
     };
     readonly reply: readonly PreparedState[];
   };
+  /** Load what the environment of the tests needs, such as jsdom. */
+  warm: {
+    readonly request: { readonly root: string; readonly environments: readonly string[] };
+    readonly reply: null;
+  };
   load: {
     readonly request: {
+      readonly root: string;
       readonly directory: string;
       readonly script: string;
       readonly config: ProjectConfig;
@@ -28,7 +35,7 @@ export interface Exchanges {
     };
     readonly reply: null;
   };
-  run: { readonly request: string; readonly reply: FileResult };
+  run: { readonly request: TestFile; readonly reply: FileResult };
   finish: { readonly request: null; readonly reply: readonly UsedPath[] };
 }
 

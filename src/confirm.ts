@@ -1,0 +1,75 @@
+import { spawn } from "node:child_process";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+
+import type { VitestReport } from "./compareReports.ts";
+import { requireFromVitest } from "./projectRequire.ts";
+import type { FileResult, TestStatus } from "./results.ts";
+
+/** Vitest itself, for the files that this tool cannot run or that failed. */
+export async function runWithVitest(
+  root: string,
+  configFile: string | undefined,
+  files: readonly string[],
+): Promise<readonly FileResult[]> {
+  if (files.length === 0) return [];
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "ffci-vitest-"));
+  const clean = () => fs.rmSync(directory, { recursive: true, force: true });
+  process.once("exit", clean);
+  try {
+    const output = path.join(directory, "report.json");
+    const command = [
+      path.join(path.dirname(requireFromVitest(root).resolve("vitest/package.json")), "vitest.mjs"),
+      "run",
+      ...(configFile === undefined ? [] : ["--config", configFile]),
+      "--reporter=json",
+      `--outputFile=${output}`,
+      "--coverage.enabled=false",
+      ...files,
+    ];
+    await runNode(root, command);
+    if (!fs.existsSync(output)) return [];
+    const report: VitestReport = JSON.parse(fs.readFileSync(output, "utf8"));
+    return report.testResults.map((result) => toFileResult(fs.realpathSync(root), result));
+  } finally {
+    process.off("exit", clean);
+    clean();
+  }
+}
+
+function runNode(root: string, command: readonly string[]): Promise<void> {
+  const child = spawn(process.execPath, command, { cwd: root, stdio: "ignore" });
+  const stop = () => child.kill();
+  process.once("exit", stop);
+  return new Promise((resolve, reject) => {
+    child.on("error", reject);
+    child.on("close", () => {
+      process.off("exit", stop);
+      resolve();
+    });
+  });
+}
+
+const STATUSES: Readonly<Record<string, TestStatus>> = { passed: "passed", failed: "failed" };
+
+function toFileResult(
+  root: string,
+  { name, status, message, assertionResults }: VitestReport["testResults"][number],
+): FileResult {
+  const tests = assertionResults.map((test) => ({
+    name: test.fullName,
+    status: STATUSES[test.status] ?? "skipped",
+    durationMs: test.duration ?? 0,
+    detail: test.failureMessages?.join("\n") || null,
+  }));
+  const hasFailedTest = tests.some((test) => test.status === "failed");
+  return {
+    file: path.relative(root, name),
+    runner: "vitest",
+    tests,
+    error: status === "failed" && !hasFailedTest ? message || "failed in vitest" : null,
+    durationMs: 0,
+    console: [],
+  };
+}

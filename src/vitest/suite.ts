@@ -1,12 +1,37 @@
+/** What a test can read about itself. */
+export interface TaskInfo {
+  readonly name: string;
+  readonly suite: SuiteInfo | undefined;
+}
+
+interface SuiteInfo {
+  readonly name: string;
+  readonly suite: SuiteInfo | undefined;
+}
+
+export const describeSuites = (suites: readonly Suite[]) =>
+  suites.reduce<SuiteInfo | undefined>((suite, { name }) => ({ name, suite }), undefined);
+
 export interface TestContext {
   readonly expect: unknown;
-  readonly task: { readonly name: string };
+  readonly task: TaskInfo;
   readonly skip: () => never;
+  readonly onTestFinished: (cleanup: () => unknown) => void;
+  readonly onTestFailed: (cleanup: () => unknown) => void;
 }
 
 export type TestBody = (context: TestContext) => unknown;
-export type HookBody = () => unknown;
+/** A hook of a test gets the same context as the test. */
+export type HookBody = (context?: TestContext) => unknown;
 export type Mode = "run" | "skip" | "only";
+
+/** Where a test is, for the parts that need its identity. */
+export interface TestIdentity {
+  /** A number that no other test of the file has. */
+  readonly id: number;
+  /** The names from the outer suite to the test. */
+  readonly names: readonly string[];
+}
 
 export interface Hook {
   readonly body: HookBody;
@@ -19,6 +44,8 @@ export interface TestCase {
   readonly mode: Mode;
   readonly body: TestBody;
   readonly timeoutMs: number;
+  /** The test passes only when its body throws. */
+  readonly mustFail: boolean;
 }
 
 export interface Suite {

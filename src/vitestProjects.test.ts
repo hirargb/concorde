@@ -1,0 +1,256 @@
+import assert from "node:assert/strict";
+import { describe, test } from "node:test";
+
+import { createVitestProject, needsLibraries, needsReact } from "../testkit/project.ts";
+import { runWithVitest } from "./confirm.ts";
+import type { FileResult } from "./results.ts";
+import { type RunOptions, runTests } from "./runTests.ts";
+
+const run = (root: string, options: Partial<RunOptions> = {}) =>
+  runTests({ root, workers: 1, confirm: false, ...options });
+
+const statuses = (files: readonly FileResult[]) =>
+  files
+    .flatMap(({ file, tests }) => tests.map(({ name, status }) => `${file} > ${name}: ${status}`))
+    .sort();
+
+const config = (test: string, rest = "") => `
+  import { defineConfig } from "vitest/config";
+  export default defineConfig({ ${rest} test: { include: ["test/**/*.test.{ts,tsx}"], ${test} } });
+`;
+
+/** One file for each part of the vitest API that this tool copies, with tests that must fail. */
+const PARITY_FILES = {
+  "vitest.config.ts": config(`setupFiles: ["./setup.ts"], testTimeout: 400,`),
+  "setup.ts": `
+    import { expect } from "vitest";
+    globalThis.fromSetup = "ready";
+    expect.extend({ toBeEven: (n) => ({ pass: n % 2 === 0, message: () => n + " is odd" }) });
+  `,
+  "test/titles.test.ts": `
+    import { describe, expect, it, test } from "vitest";
+    it("runs the setup file", () => expect(globalThis.fromSetup).toBe("ready"));
+    it("has the matcher of the setup file", () => expect(2).toBeEven());
+    it("fails with that matcher", () => expect(3).toBeEven());
+    it.each([[1, "a"], [2, "b"]])("list %i %s", (n, s) => expect(s).toBe("ab"[n - 1]));
+    it.each([{ x: 1 }, { x: 2 }])("object $x", ({ x }) => expect(x).toBe(1));
+    describe.each(["p", "q"])("suite %s", (s) => it("inner", () => expect(s).toBe("p")));
+    it.fails("fails as expected", () => expect(1).toBe(2));
+    it.fails("does not fail", () => {});
+    it.skipIf(true)("skipped", () => {});
+    it.runIf(true)("run", () => {});
+    it.todo("later");
+    test("skips itself", ({ skip }) => skip());
+  `,
+  "test/hooks.test.ts": `
+    import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished } from "vitest";
+    const order = [];
+    beforeEach(({ task }) => { order.push(task.name); return () => order.push("undo"); });
+    afterEach(() => { order.push("after"); });
+    it("one", () => { onTestFinished(() => { order.push("finished"); }); });
+    it("two", () => expect(order).toEqual(["one", "after", "undo", "finished", "two"]));
+    describe("broken hook", () => {
+      beforeAll(() => { throw new Error("no setup"); });
+      it("does not run", () => {});
+    });
+  `,
+  "test/snapshots.test.ts": `
+    import { expect, it } from "vitest";
+    it("inline", () => expect({ a: 1 }).toMatchInlineSnapshot(\`
+      {
+        "a": 1,
+      }
+    \`));
+    it("wrong inline", () => expect({ a: 2 }).toMatchInlineSnapshot(\`"other"\`));
+    it("after an await", async () => { await null; expect("x").toMatchInlineSnapshot(\`"x"\`); });
+    it("stored", () => expect([1]).toMatchSnapshot());
+    it("wrong stored", () => expect([1]).toMatchSnapshot());
+    it("error", () => expect(() => { throw new Error("no"); }).toThrowErrorMatchingInlineSnapshot(\`[Error: no]\`));
+  `,
+  "test/__snapshots__/snapshots.test.ts.snap": `// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[\`stored 1\`] = \`
+[
+  1,
+]
+\`;
+
+exports[\`wrong stored 1\`] = \`
+[
+  2,
+]
+\`;
+`,
+  "test/time.test.ts": `
+    import { afterEach, expect, it, vi } from "vitest";
+    afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
+    it("fake timers", () => {
+      vi.useFakeTimers(); vi.setSystemTime(1000);
+      const spy = vi.fn(); setTimeout(spy, 500);
+      vi.advanceTimersByTime(499); expect(spy).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1); expect(spy).toHaveBeenCalledOnce();
+      expect(Date.now()).toBe(1500);
+    });
+    it("real time again", () => expect(Date.now()).toBeGreaterThan(1e12));
+    it("stubs", () => {
+      vi.stubGlobal("answer", 42); vi.stubEnv("ANSWER", "42");
+      expect([answer, process.env.ANSWER]).toEqual([42, "42"]);
+    });
+    it("stubs are gone", () => expect([typeof answer, process.env.ANSWER]).toEqual(["undefined", undefined]));
+    it("waits", async () => {
+      let ready = false; setTimeout(() => { ready = true; }, 20);
+      await vi.waitFor(() => expect(ready).toBe(true));
+    });
+    it("times out", () => new Promise(() => {}));
+  `,
+};
+
+describe("plain vitest projects", needsLibraries, () => {
+  test("each result is the same as in vitest", async (t) => {
+    const root = createVitestProject(t, PARITY_FILES);
+    const files = Object.keys(PARITY_FILES).filter((name) => name.endsWith(".test.ts"));
+    const [fast, original] = await Promise.all([run(root), runWithVitest(root, undefined, files)]);
+    const expected = statuses(original);
+    assert.ok(expected.some((line) => line.endsWith(": failed")));
+    assert.ok(expected.some((line) => line.endsWith(": passed")));
+    assert.deepEqual(statuses(fast.files), expected);
+  });
+
+  test("a file leaves nothing behind for the next file", async (t) => {
+    const spec = `
+      import { expect, it } from "vitest";
+      it("starts clean", () => {
+        expect([globalThis.left, process.env.LEFT, Array.prototype.left]).toEqual([undefined, undefined, undefined]);
+        globalThis.left = 1; process.env.LEFT = "1";
+        setTimeout(() => { throw new Error("a timer of an old file"); }, 5);
+      });
+    `;
+    const wait = `
+      import { it } from "vitest";
+      it("waits", () => new Promise((resolve) => setTimeout(resolve, 50)));
+    `;
+    const root = createVitestProject(t, {
+      "vitest.config.ts": config(""),
+      "test/a.test.ts": spec,
+      "test/b.test.ts": spec,
+      "test/c.test.ts": wait,
+    });
+    const report = await run(root);
+    assert.equal(report.ok, true, JSON.stringify(report.files, null, 2));
+  });
+
+  test("a missing module fails only its own file, also behind an alias", async (t) => {
+    const root = createVitestProject(t, {
+      "vitest.config.ts": config(
+        "",
+        `resolve: { alias: { "@": "/src", "vitest/gone": "/src/gone.ts" } },`,
+      ),
+      "test/missing.test.ts": `import "no-such-package"; import { it } from "vitest"; it("a", () => {});`,
+      "test/alias.test.ts": `import "vitest/gone"; import { it } from "vitest"; it("b", () => {});`,
+      "test/good.test.ts": `import { it } from "vitest"; it("c", () => {});`,
+    });
+    const { files } = await run(root);
+    const errors = files.map(({ file, error }) => [file, error !== null]);
+    assert.deepEqual(errors, [
+      ["test/alias.test.ts", true],
+      ["test/good.test.ts", false],
+      ["test/missing.test.ts", true],
+    ]);
+  });
+
+  test("a syntax error stops the run and names the file and the line", async (t) => {
+    const root = createVitestProject(t, {
+      "vitest.config.ts": config(""),
+      "test/a.test.ts": `import { it } from "vitest";\nit("a", () => {`,
+    });
+    await assert.rejects(run(root), /^ProjectError: cannot compile[^]*test\/a\.test\.ts:2:/);
+  });
+
+  test("an option that this tool does not know stops the run", async (t) => {
+    const spec = `import { it } from "vitest"; it("a", () => {});`;
+    for (const [test, rest] of [
+      [`sequence: { shuffle: true },`, ""],
+      ["", `plugins: [{ name: "own-plugin" }],`],
+    ] as const) {
+      const root = createVitestProject(t, {
+        "vitest.config.ts": config(test, rest),
+        "test/a.test.ts": spec,
+      });
+      await assert.rejects(run(root), /sequence|own-plugin/);
+    }
+  });
+});
+
+describe("vitest decides what this tool cannot", needsLibraries, () => {
+  const FILES = {
+    "vitest.config.ts": config(""),
+    "src/value.ts": `export const value = 1;`,
+    "test/mock.test.ts": `
+      import { expect, it, vi } from "vitest";
+      import { value } from "../src/value";
+      vi.mock("../src/value", () => ({ value: 2 }));
+      it("mocked", () => expect(value).toBe(2));
+    `,
+    "test/plain.test.ts": `import { it } from "vitest"; it("plain", () => {});`,
+  };
+
+  test("a file that replaces a module runs in vitest, and the others here", async (t) => {
+    const report = await run(createVitestProject(t, FILES), { confirm: true });
+    assert.equal(report.ok, true, JSON.stringify(report.files, null, 2));
+    assert.deepEqual(
+      report.files.map(({ file, runner }) => [file, runner]),
+      [
+        ["test/mock.test.ts", "vitest"],
+        ["test/plain.test.ts", "ffci"],
+      ],
+    );
+  });
+
+  test("a real failure stays a failure, in both runners", async (t) => {
+    const root = createVitestProject(t, {
+      ...FILES,
+      "src/value.ts": `export const value = 3;`,
+      "test/mock.test.ts": FILES["test/mock.test.ts"].replace("toBe(2)", "toBe(1)"),
+      "test/wrong.test.ts": `import { expect, it } from "vitest"; it("wrong", () => expect(1).toBe(2));`,
+    });
+    const report = await run(root, { confirm: true });
+    assert.equal(report.ok, false);
+    assert.deepEqual(statuses(report.files), [
+      "test/mock.test.ts > mocked: failed",
+      "test/plain.test.ts > plain: passed",
+      "test/wrong.test.ts > wrong: failed",
+    ]);
+  });
+});
+
+test(
+  "a React component renders in jsdom, and each file gets a new document",
+  needsReact,
+  async (t) => {
+    const spec = `
+    import { act } from "react";
+    import { createRoot } from "react-dom/client";
+    import { expect, it } from "vitest";
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    const Hello = ({ name }: { name: string }) => <p>Hello {name}</p>;
+    it("renders", async () => {
+      expect(document.body.innerHTML).toBe("");
+      const element = document.body.appendChild(document.createElement("div"));
+      await act(async () => createRoot(element).render(<Hello name="Ada" />));
+      expect(document.body.textContent).toBe("Hello Ada");
+    });
+  `;
+    const root = createVitestProject(
+      t,
+      {
+        "vitest.config.ts": config(`environment: "jsdom",`, `esbuild: { jsx: "automatic" },`),
+        "test/a.test.tsx": spec,
+        "test/b.test.tsx": spec,
+      },
+      ["jsdom", "react", "react-dom", "scheduler"],
+    );
+    const report = await run(root);
+    assert.equal(report.ok, true, JSON.stringify(report.files, null, 2));
+    assert.equal(report.counts.passed, 2);
+  },
+);

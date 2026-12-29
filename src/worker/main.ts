@@ -3,10 +3,15 @@ import * as fs from "node:fs";
 import { History } from "../d1/history.ts";
 import { adoptState, type PreparedState, prepareState } from "../d1/preparedState.ts";
 import { describeError } from "../errors.ts";
+import { warmEnvironment } from "../platforms/nodePlatform.ts";
+import type { TestFile } from "../project/testFiles.ts";
 import { failedFile } from "../results.ts";
 import { loadTestLibraries, type TestLibraries } from "../vitest/libraries.ts";
 import type { Exchanges, Reply, Request } from "./protocol.ts";
 import { TestFileRunner } from "./testFileRunner.ts";
+
+// The same as in vitest, for tests that read a stack.
+Error.stackTraceLimit = 100;
 
 const history = new History();
 let libraries: Promise<TestLibraries> | null = null;
@@ -22,19 +27,25 @@ async function prepare({ root, directory, paths }: Exchanges["prepare"]["request
   return states;
 }
 
-async function load({ directory, script, config, states }: Exchanges["load"]["request"]) {
-  if (!libraries) throw new Error("load before prepare");
-  for (const state of states) adoptState(history, directory, state);
-  runner = new TestFileRunner(config, await libraries, history, fs.readFileSync(script, "utf8"));
+async function warm({ root, environments }: Exchanges["warm"]["request"]) {
+  for (const environment of environments) await warmEnvironment(root, environment);
   return null;
 }
 
-async function run(file: string) {
+async function load({ root, directory, script, config, states }: Exchanges["load"]["request"]) {
+  if (!libraries) throw new Error("load before prepare");
+  for (const state of states) adoptState(history, directory, state);
+  const code = fs.readFileSync(script, "utf8");
+  runner = new TestFileRunner(root, config, await libraries, history, code);
+  return null;
+}
+
+async function run(file: TestFile) {
   if (!runner) throw new Error("run before load");
   try {
     return await runner.run(file);
   } catch (error) {
-    return failedFile(file, `harness fault: ${describeError(error)}`);
+    return failedFile(file.name, `harness fault: ${describeError(error)}`);
   }
 }
 
@@ -42,6 +53,8 @@ async function answer(request: Request): Promise<Reply> {
   switch (request.kind) {
     case "prepare":
       return { reply: await prepare(request.payload) };
+    case "warm":
+      return { reply: await warm(request.payload) };
     case "load":
       return { reply: await load(request.payload) };
     case "run":
