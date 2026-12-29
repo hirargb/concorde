@@ -1,0 +1,9 @@
+{
+  "name": "insanely-fast-ci",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=26" },
+  "bin": { "ffci": "bin/ffci.mjs", "ffci-test": "bin/ffci-test.mjs", "ffci-compare": "bin/ffci-compare.mjs" },
+  "scripts": { "test": "node --no-warnings --test test/*.test.mjs" }
+}
