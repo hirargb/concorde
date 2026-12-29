@@ -19,6 +19,6 @@
     "noUnusedParameters": true,
     "skipLibCheck": true
   },
-  "include": ["bin", "src", "testkit"],
-  "exclude": ["testkit/workerd"]
+  "include": ["apps", "packages", "scripts"],
+  "exclude": ["packages/testkit/workerd"]
 }

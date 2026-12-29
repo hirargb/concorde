@@ -3,17 +3,33 @@
   "version": "0.5.0",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=26" },
+  "engines": {
+    "node": ">=26"
+  },
   "bin": {
-    "ffci": "bin/ffci.ts",
-    "ffci-test": "bin/ffci-test.ts",
-    "ffci-compare": "bin/ffci-compare.ts",
-    "ffci-merge": "bin/ffci-merge.ts",
-    "ffci-history": "bin/ffci-history.ts",
-    "ffci-cache": "bin/ffci-cache.ts",
-    "ffci-mcp": "bin/ffci-mcp.ts"
+    "ffci": "apps/cli/src/ffci.ts",
+    "ffci-test": "apps/cli/src/ffci-test.ts",
+    "ffci-compare": "apps/cli/src/ffci-compare.ts",
+    "ffci-merge": "apps/cli/src/ffci-merge.ts",
+    "ffci-history": "apps/cli/src/ffci-history.ts",
+    "ffci-cache": "apps/cache-server/src/ffci-cache.ts",
+    "ffci-mcp": "apps/mcp/src/ffci-mcp.ts"
+  },
+  "imports": {
+    "#coverage/*": "./packages/coverage/src/*.ts",
+    "#platforms/*": "./packages/platforms/src/*.ts",
+    "#project/*": "./packages/project/src/*.ts",
+    "#reporting/*": "./packages/reporting/src/*.ts",
+    "#runner/*": "./packages/runner/src/*.ts",
+    "#selection/*": "./packages/selection/src/*.ts",
+    "#shared/*": "./packages/shared/src/*.ts",
+    "#testkit/*": "./packages/testkit/src/*.ts",
+    "#virtual-time/*": "./packages/virtual-time/src/*.ts",
+    "#vitest-runtime/*": "./packages/vitest-runtime/src/*.ts",
+    "#workers-runtime/*": "./packages/workers-runtime/src/*.ts"
   },
   "scripts": {
-    "test": "node --no-warnings --test 'src/**/*.test.ts' 'bin/*.test.ts'"
+    "test": "node --no-warnings --test 'apps/**/*.test.ts' 'packages/**/*.test.ts' 'scripts/**/*.test.ts'",
+    "check": "node --no-warnings scripts/check-conventions.ts"
   }
 }
