@@ -1,0 +1,43 @@
+import type { UsedPath } from "../d1/history.ts";
+import type { PreparedState } from "../d1/preparedState.ts";
+import type { ProjectConfig } from "../project/config.ts";
+import type { FileResult } from "../results.ts";
+
+export interface StatementPath {
+  readonly id: number;
+  readonly statements: readonly string[];
+}
+
+/** What the parent can ask of a worker process, and the reply to each request. */
+export interface Exchanges {
+  /** Load the test libraries and prepare the database states that several files start from. */
+  prepare: {
+    readonly request: {
+      readonly root: string;
+      readonly directory: string;
+      readonly paths: readonly StatementPath[];
+    };
+    readonly reply: readonly PreparedState[];
+  };
+  load: {
+    readonly request: {
+      readonly directory: string;
+      readonly script: string;
+      readonly config: ProjectConfig;
+      readonly states: readonly PreparedState[];
+    };
+    readonly reply: null;
+  };
+  run: { readonly request: string; readonly reply: FileResult };
+  finish: { readonly request: null; readonly reply: readonly UsedPath[] };
+}
+
+export type ExchangeKind = keyof Exchanges;
+
+export type Request = {
+  [Kind in ExchangeKind]: { readonly kind: Kind; readonly payload: Exchanges[Kind]["request"] };
+}[ExchangeKind];
+
+export interface Reply<Kind extends ExchangeKind = ExchangeKind> {
+  readonly reply: Exchanges[Kind]["reply"];
+}

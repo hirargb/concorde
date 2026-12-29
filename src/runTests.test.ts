@@ -1,0 +1,266 @@
+import assert from "node:assert/strict";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { describe, test } from "node:test";
+
+import { createProject, FIRST_SPEC_LINE, needsLibraries } from "../testkit/project.ts";
+import { type RunOptions, type RunReport, runTests } from "./runTests.ts";
+
+const run = (root: string, options: Partial<RunOptions> = {}) =>
+  runTests({ root, workers: 2, ...options });
+
+const statuses = ({ files }: RunReport) =>
+  Object.fromEntries(files.flatMap(({ tests }) => tests.map(({ name, status }) => [name, status])));
+
+function assertAllPassed(report: RunReport, count: number) {
+  assert.equal(report.ok, true, JSON.stringify(report.files, null, 2));
+  assert.equal(report.counts.passed, count);
+}
+
+describe("behaviour that the tests rely on", needsLibraries, () => {
+  test("storage is isolated, and SELF reaches the Worker", async (t) => {
+    const root = createProject(t, {
+      storage: `
+        describe("suite", () => {
+          beforeAll(async () => { await env.DB.prepare("CREATE TABLE t (x)").run(); });
+          it("writes", async () => {
+            await env.DB.prepare("INSERT INTO t VALUES (?)").bind(1).run();
+          });
+          it("is undone", async () => {
+            expect((await env.DB.prepare("SELECT * FROM t").all()).results).toHaveLength(0);
+          });
+        });
+        it("serves", async () => {
+          expect(await (await SELF.fetch("https://x.test/")).text()).toBe("https://a.test//x");
+        });
+      `,
+    });
+    assertAllPassed(await run(root), 3);
+  });
+
+  test("each file has its own module state", async (t) => {
+    const spec = `it("counts from one", () => { expect(count()).toBe(1); });`;
+    const root = createProject(t, { a: spec, b: spec });
+    assertAllPassed(await run(root, { workers: 1 }), 2);
+  });
+
+  test("a bundled app can use the modules of Node", async (t) => {
+    const root = createProject(t, {
+      node: `
+        import { createHash } from "node:crypto";
+        it("hashes", () => {
+          expect(createHash("md5").update("").digest("hex")).toMatch(/^d41d8cd9/);
+        });
+      `,
+    });
+    assertAllPassed(await run(root), 1);
+  });
+
+  test("time jumps, keeps its order, and never overtakes work", async (t) => {
+    const root = createProject(t, {
+      time: `
+        const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+        it("sleeps without waiting, in order", async () => {
+          const start = Date.now();
+          const seen: number[] = [];
+          setTimeout(() => seen.push(2), 200);
+          await sleep(100);
+          seen.push(1);
+          await sleep(60_000);
+          expect(seen).toEqual([1, 2]);
+          expect(Date.now() - start).toBeGreaterThanOrEqual(60_000);
+        });
+        it("lets slow native work win against a timer", async () => {
+          const work = async () => {
+            for (let i = 0; i < 5; i++) await crypto.subtle.digest("SHA-512", new Uint8Array(4e6));
+            return "work";
+          };
+          expect(await Promise.race([work(), sleep(5_000).then(() => "timer")])).toBe("work");
+        });
+        it("waits for waitUntil", async () => {
+          const context = createExecutionContext();
+          let done = false;
+          context.waitUntil(sleep(3_500).then(() => { done = true; }));
+          await waitOnExecutionContext(context);
+          expect(done).toBe(true);
+        });
+        it("gives two writes different times", async () => {
+          await env.DB.prepare("CREATE TABLE w (at)").run();
+          const times = new Set<number>();
+          for (let i = 0; i < 50; i++) {
+            times.add(Date.now());
+            await env.DB.prepare("INSERT INTO w VALUES (?)").bind(i).run();
+          }
+          expect(times.size).toBe(50);
+        });
+        it("fakes the date", () => {
+          vi.useFakeTimers({ toFake: ["Date"] });
+          vi.setSystemTime(5);
+          expect(new Date().getTime()).toBe(5);
+          expect(new Date()).toBeInstanceOf(Date);
+          vi.useRealTimers();
+          expect(Date.now()).toBeGreaterThan(5);
+        });
+      `,
+    });
+    assertAllPassed(await run(root), 5);
+  });
+
+  test("only, skip and each select and name the tests as vitest does", async (t) => {
+    const root = createProject(t, {
+      each: `it.each([[1, 2], [2, 3]])("adds %i", (a, b) => { expect(a + 1).toBe(b); });`,
+      only: `
+        it("other", () => { throw new Error("must not run"); });
+        describe.skip("off", () => { it("inside", () => {}); });
+        it.only("chosen", () => {});
+      `,
+    });
+    assert.deepEqual(statuses(await run(root)), {
+      "adds 1": "passed",
+      "adds 2": "passed",
+      other: "skipped",
+      "off inside": "skipped",
+      chosen: "passed",
+    });
+  });
+});
+
+test("hooks and cleanups run in the order of vitest", needsLibraries, async (t) => {
+  const root = createProject(t, {
+    order: `
+      import { onTestFailed, onTestFinished } from "vitest";
+      const seen: string[] = [];
+      beforeEach(() => { seen.push("before 1"); return () => { seen.push("undo 1"); }; });
+      beforeEach(() => { seen.push("before 2"); });
+      afterEach(() => { seen.push("after 1"); });
+      afterEach(() => { seen.push("after 2"); });
+      it("fails", () => {
+        onTestFinished(() => { seen.push("finished"); });
+        onTestFailed(() => { seen.push("failed"); });
+        throw new Error("on purpose");
+      });
+      it("reports", () => { throw new Error(seen.join(", ")); });
+    `,
+  });
+  const [file] = (await run(root)).files;
+  const order =
+    "before 1, before 2, after 2, after 1, undo 1, finished, failed, before 1, before 2";
+  assert.ok(file?.tests[1]?.detail?.includes(`Error: ${order}\n`), file?.tests[1]?.detail ?? "");
+});
+
+describe("faults that must turn the run red", needsLibraries, () => {
+  test("a failure in a test, a hook or the background", async (t) => {
+    const root = createProject(t, {
+      wrong: `it("wrong value", () => { expect(1).toBe(2); });
+        it("still runs", () => {});`,
+      hang: `it("hangs", () => new Promise(() => {}));`,
+      network: `it("uses the network", async () => { await fetch("https://example.com"); });`,
+      hook: `describe("hook", () => {
+        beforeAll(() => { throw new Error("no setup"); });
+        it("never ran", () => {});
+      });`,
+      background: `it("background error", async () => {
+        const context = createExecutionContext();
+        context.waitUntil(Promise.reject(new Error("late")));
+        await waitOnExecutionContext(context);
+      });`,
+      api: `it("unknown api", () => { (vi as any).advanceTimersByTime(1); });`,
+    });
+    const report = await run(root);
+    assert.equal(report.ok, false);
+    assert.deepEqual(statuses(report), {
+      "wrong value": "failed",
+      "still runs": "passed",
+      hangs: "failed",
+      "uses the network": "failed",
+      "hook never ran": "failed",
+      "background error": "failed",
+      "unknown api": "failed",
+    });
+    const network = report.files.find(({ file }) => file === "test/network.spec.ts");
+    assert.match(network?.tests[0]?.detail ?? "", /network is blocked in tests/);
+    const wrong = report.files.find(({ file }) => file === "test/wrong.spec.ts");
+    const position = new RegExp(`test/wrong\\.spec\\.ts:${FIRST_SPEC_LINE}:`);
+    assert.match(wrong?.tests[0]?.detail ?? "", position);
+  });
+
+  const BROKEN_FILES = [
+    { name: "a file without tests", spec: "", error: null },
+    { name: "a file that throws on load", spec: `throw new Error("load");`, error: /load/ },
+    {
+      name: "a worker that stops",
+      spec: `it("stops", () => { (globalThis as any).process.exit(0); });`,
+      error: /worker stopped/,
+    },
+    {
+      name: "a rejection that nobody handles",
+      spec: `it("looks fine", () => { void Promise.reject(new Error("loose")); });`,
+      error: /unhandled: Error: loose/,
+    },
+    {
+      name: "an endless loop",
+      spec: `it("spins", () => { for (;;); });`,
+      error: /endless loop/,
+    },
+  ];
+  for (const { name, spec, error } of BROKEN_FILES) {
+    test(`${name}, and the other files still run`, async (t) => {
+      const root = createProject(t, { bad: spec, good: `it("fine", () => {});` });
+      const report = await run(root, { fileTimeoutMs: 1_500 });
+      const [bad, good] = report.files;
+      assert.equal(report.ok, false);
+      if (error) assert.match(bad?.error ?? "", error);
+      assert.equal(good?.tests[0]?.status, "passed");
+    });
+  }
+
+  test("a binding that is not supported", async (t) => {
+    const wrangler = `{ "main": "src/index.ts", "kv_namespaces": [{ "binding": "K" }] }`;
+    const root = createProject(t, { a: `it("a", () => {});` }, { "wrangler.jsonc": wrangler });
+    await assert.rejects(run(root), /cannot simulate.*kv_namespaces/);
+  });
+});
+
+test(
+  "a deferred test is never reported as passed, and its name must exist",
+  needsLibraries,
+  async (t) => {
+    const root = createProject(t, { a: `it("zone", () => { expect(1).toBe(2); });` });
+    const defer = (name: string) => {
+      const workerdOnly = [{ file: "test/a.spec.ts", test: name, reason: "time zones" }];
+      fs.writeFileSync(path.join(root, "ffci.json"), JSON.stringify({ workerdOnly }));
+    };
+    defer("zone");
+    const report = await run(root);
+    assert.equal(report.ok, true);
+    assert.deepEqual(report.counts, { passed: 0, failed: 0, skipped: 0, deferred: 1 });
+    defer("gone");
+    await assert.rejects(run(root), /no such test/);
+  },
+);
+
+test(
+  "a cache file that is broken, old or wrong never changes a result",
+  needsLibraries,
+  async (t) => {
+    const root = createProject(t, {
+      a: `it("has an empty table", async () => {
+      await env.DB.prepare("CREATE TABLE t (x)").run();
+      expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM t").first("n")).toBe(0);
+    });`,
+    });
+    const cache = path.join(root, "cache");
+    fs.mkdirSync(cache);
+    const plans = [
+      "",
+      "null",
+      `{ "files": {}, "paths": [{ "id": "x" }] }`,
+      `{ "durationsMs": {}, "statementPaths": [{ "id": "x" }] }`,
+      `{ "durationsMs": { "test/a.spec.ts": null }, "statementPaths": [["NOT SQL", "CREATE TABLE t (x, y)"]] }`,
+    ];
+    for (const plan of plans) {
+      fs.writeFileSync(path.join(cache, "plan.json"), plan);
+      assertAllPassed(await run(root, { cache }), 1);
+    }
+  },
+);

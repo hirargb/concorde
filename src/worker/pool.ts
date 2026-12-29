@@ -1,0 +1,133 @@
+import { type ChildProcess, fork } from "node:child_process";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+
+import type { UsedPath } from "../d1/history.ts";
+import type { PreparedState } from "../d1/preparedState.ts";
+import type { ProjectConfig } from "../project/config.ts";
+import { failedFile, type FileResult } from "../results.ts";
+import type { ExchangeKind, Exchanges, Reply, StatementPath } from "./protocol.ts";
+
+const WORKER = path.join(import.meta.dirname, "main.ts");
+
+class WorkerProcess implements Disposable {
+  readonly #child: ChildProcess = fork(WORKER, [], {
+    execArgv: ["--no-warnings"],
+    env: { PATH: process.env["PATH"], TZ: "UTC", NODE_ENV: "test" },
+    serialization: "advanced",
+  });
+
+  /** Sends one request and waits for its reply. Rejects when the process stops or takes too long. */
+  ask<Kind extends ExchangeKind>(
+    kind: Kind,
+    payload: Exchanges[Kind]["request"],
+    timeoutMs?: number,
+  ): Promise<Exchanges[Kind]["reply"]> {
+    const child = this.#child;
+    const { promise, resolve, reject } = Promise.withResolvers<Exchanges[Kind]["reply"]>();
+    const onMessage = (message: unknown) => resolve((message as Reply<Kind>).reply);
+    const onExit = () => reject(new Error("the worker stopped during this file"));
+    const onTimeout = () => {
+      reject(new Error(`no result after ${Number(timeoutMs) / 1000}s: an endless loop?`));
+      child.kill("SIGKILL");
+    };
+    if (child.exitCode !== null || child.signalCode !== null) onExit();
+    child.once("message", onMessage);
+    child.once("exit", onExit);
+    const timer = timeoutMs === undefined ? undefined : setTimeout(onTimeout, timeoutMs);
+    // A failed send means that the process is gone, and then "exit" follows.
+    child.send({ kind, payload }, () => {});
+    return promise.finally(() => {
+      clearTimeout(timer);
+      child.off("message", onMessage);
+      child.off("exit", onExit);
+    });
+  }
+
+  [Symbol.dispose](): void {
+    this.#child.kill("SIGKILL");
+  }
+}
+
+export interface PoolRun {
+  readonly results: FileResult[];
+  readonly usedPaths: UsedPath[];
+}
+
+/**
+ * Processes that take test files from one queue. They are not threads, because all threads of a
+ * process share one SQLite allocator lock, and eight threads were slower than one.
+ */
+export class WorkerPool implements Disposable {
+  readonly #workers: readonly WorkerProcess[];
+  readonly #directory = fs.mkdtempSync(path.join(os.tmpdir(), "ffci-"));
+  readonly #dispose = () => this[Symbol.dispose]();
+
+  constructor(size: number) {
+    // Also runs after a crash or a cancelled job.
+    process.once("exit", this.#dispose);
+    this.#workers = Array.from({ length: size }, () => new WorkerProcess());
+  }
+
+  /** Never rejects: a state that is not prepared is made again by the files that need it. */
+  async prepare(root: string, statementPaths: readonly (readonly string[])[]) {
+    const jobs = divide(
+      statementPaths.map((statements, id) => ({ id, statements })),
+      this.#workers.length,
+    );
+    const prepared = this.#workers.map((worker, index) =>
+      worker
+        .ask("prepare", { root, directory: this.#directory, paths: jobs[index] ?? [] })
+        .catch((): readonly PreparedState[] => []),
+    );
+    return (await Promise.all(prepared)).flat();
+  }
+
+  async run(
+    config: ProjectConfig,
+    code: string,
+    states: readonly PreparedState[],
+    files: readonly string[],
+    fileTimeoutMs: number,
+  ): Promise<PoolRun> {
+    const script = path.join(this.#directory, "bundle.js");
+    fs.writeFileSync(script, code);
+    const queue = [...files];
+    const run: PoolRun = { results: [], usedPaths: [] };
+
+    const drainQueue = async (worker: WorkerProcess) => {
+      await worker.ask("load", { directory: this.#directory, script, config, states });
+      for (let file = queue.shift(); file !== undefined; file = queue.shift()) {
+        try {
+          run.results.push(await worker.ask("run", file, fileTimeoutMs));
+        } catch (error) {
+          run.results.push(failedFile(file, error instanceof Error ? error.message : ""));
+          return;
+        }
+      }
+      run.usedPaths.push(...(await worker.ask("finish", null)));
+    };
+    // A worker that stops leaves its files in the queue for the others.
+    await Promise.allSettled(this.#workers.map(drainQueue));
+    for (const file of queue) run.results.push(failedFile(file, "this file did not run"));
+    return run;
+  }
+
+  [Symbol.dispose](): void {
+    process.off("exit", this.#dispose);
+    for (const worker of this.#workers) worker[Symbol.dispose]();
+    fs.rmSync(this.#directory, { recursive: true, force: true });
+  }
+}
+
+/** Gives each path to the part that has the fewest statements so far. */
+function divide(paths: readonly StatementPath[], count: number): StatementPath[][] {
+  const parts = Array.from({ length: count }, () => ({ paths: [] as StatementPath[], size: 0 }));
+  for (const item of paths) {
+    const smallest = parts.reduce((a, b) => (b.size < a.size ? b : a));
+    smallest.paths.push(item);
+    smallest.size += item.statements.length;
+  }
+  return parts.map((part) => part.paths);
+}

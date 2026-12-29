@@ -1,0 +1,185 @@
+import { describeError } from "../errors.ts";
+import type { IsolationScope } from "../isolatedStore.ts";
+import type { TestResult, TestStatus } from "../results.ts";
+import { realTime } from "../virtualClock.ts";
+import { type Expect, NO_ASSERTIONS } from "./libraries.ts";
+import { containsOnly, type Hook, type Suite, type TestCase } from "./suite.ts";
+
+export interface Isolation {
+  push(scope: IsolationScope): void;
+  pop(): void;
+}
+
+type Cleanup = () => unknown;
+
+/** Thrown by context.skip(). */
+const SKIP = Symbol("skip");
+
+async function withTimeout(work: () => unknown, timeoutMs: number, what: string) {
+  let timer: ReturnType<typeof realTime.setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    const fail = () => reject(new Error(`${what} timed out in ${timeoutMs}ms`));
+    timer = realTime.setTimeout(fail, timeoutMs);
+  });
+  try {
+    return await Promise.race([work(), timeout]);
+  } finally {
+    realTime.clearTimeout(timer);
+  }
+}
+
+const isCleanup = (value: unknown): value is Cleanup => typeof value === "function";
+
+/** Runs the collected suites in order, with vitest's rules for hooks and isolation. */
+export class Executor {
+  readonly results: TestResult[] = [];
+  readonly #expect: Expect;
+  readonly #isolation: Isolation;
+  #onFinished: Cleanup[] = [];
+  #onFailed: Cleanup[] = [];
+
+  constructor(expect: Expect, isolation: Isolation) {
+    this.#expect = expect;
+    this.#isolation = isolation;
+  }
+
+  onTestFinished(cleanup: Cleanup): void {
+    this.#onFinished.push(cleanup);
+  }
+
+  onTestFailed(cleanup: Cleanup): void {
+    this.#onFailed.push(cleanup);
+  }
+
+  async run(root: Suite): Promise<void> {
+    await this.#runSuite(root, [], !containsOnly(root));
+  }
+
+  /** isSelected is false when an "only" elsewhere in the file excludes this suite's own tests. */
+  async #runSuite(suite: Suite, parents: readonly Suite[], isSelected: boolean): Promise<void> {
+    const suites = [...parents, suite];
+    if (suite.mode === "skip") {
+      this.#reportAll(suite, parents, "skipped", null);
+      return;
+    }
+    this.#isolation.push("suite");
+    const cleanups: Cleanup[] = [];
+    try {
+      await runHooks(suite.beforeAll, "beforeAll", cleanups);
+      for (const task of suite.tasks) await this.#runTask(task, suites, isSelected);
+    } catch (error) {
+      // Only a hook throws here: a test reports its own errors.
+      this.#reportAll(suite, parents, "failed", `beforeAll: ${describeError(error)}`);
+    }
+    try {
+      await runHooks(suite.afterAll.toReversed(), "afterAll", []);
+      for (const cleanup of cleanups.toReversed()) await cleanup();
+    } catch (error) {
+      this.#report(titleOf(suites, "afterAll"), "failed", 0, describeError(error));
+    }
+    this.#isolation.pop();
+  }
+
+  async #runTask(task: Suite | TestCase, suites: readonly Suite[], isSelected: boolean) {
+    if (task.kind === "suite") {
+      const hasOnly = containsOnly(task);
+      const selectsAll = isSelected || (task.mode === "only" && !hasOnly);
+      if (selectsAll || hasOnly) await this.#runSuite(task, suites, selectsAll);
+      else this.#reportAll(task, suites, "skipped", null);
+    } else if (task.mode === "skip" || !(isSelected || task.mode === "only")) {
+      this.#report(titleOf(suites, task.name), "skipped", 0, null);
+    } else {
+      await this.#runTest(task, suites);
+    }
+  }
+
+  async #runTest(test: TestCase, suites: readonly Suite[]): Promise<void> {
+    const start = realTime.now();
+    const title = titleOf(suites, test.name);
+    const cleanups: Cleanup[] = [];
+    const errors: unknown[] = [];
+    let isSkipped = false;
+    const attempt = async (work: () => unknown) => {
+      try {
+        await work();
+      } catch (error) {
+        if (error === SKIP) isSkipped = true;
+        else errors.push(error);
+      }
+    };
+
+    this.#onFinished = [];
+    this.#onFailed = [];
+    this.#isolation.push("test");
+    await attempt(async () => {
+      this.#expect.setState({ ...NO_ASSERTIONS, currentTestName: title });
+      for (const suite of suites) await runHooks(suite.beforeEach, "beforeEach", cleanups);
+      const context = {
+        expect: this.#expect,
+        task: { name: test.name },
+        skip: () => {
+          throw SKIP;
+        },
+      };
+      await withTimeout(() => test.body(context), test.timeoutMs, "Test");
+      this.#checkAssertionCount();
+    });
+    for (const suite of suites.toReversed()) {
+      for (const hook of suite.afterEach.toReversed()) {
+        await attempt(() => runHooks([hook], "afterEach", []));
+      }
+    }
+    for (const cleanup of cleanups.toReversed()) await attempt(cleanup);
+    for (const cleanup of this.#onFinished.toReversed()) await attempt(cleanup);
+    if (errors.length > 0) {
+      for (const cleanup of this.#onFailed.toReversed()) await attempt(cleanup);
+    }
+    this.#isolation.pop();
+
+    const duration = realTime.now() - start;
+    if (errors.length > 0) {
+      this.#report(title, "failed", duration, errors.map(describeError).join("\n"));
+    } else {
+      this.#report(title, isSkipped ? "skipped" : "passed", duration, null);
+    }
+  }
+
+  #checkAssertionCount(): void {
+    const state = this.#expect.getState();
+    const { assertionCalls, expectedAssertionsNumber } = state;
+    if (expectedAssertionsNumber !== null && expectedAssertionsNumber !== assertionCalls) {
+      throw new Error(`expected ${expectedAssertionsNumber} assertions, got ${assertionCalls}`);
+    }
+    if (state.isExpectingAssertions && assertionCalls === 0) {
+      throw new Error("expected at least one assertion");
+    }
+  }
+
+  #report(name: string, status: TestStatus, durationMs: number, detail: string | null): void {
+    this.results.push({ name, status, durationMs, detail });
+  }
+
+  #reportAll(
+    suite: Suite,
+    parents: readonly Suite[],
+    status: TestStatus,
+    detail: string | null,
+  ): void {
+    const suites = [...parents, suite];
+    for (const task of suite.tasks) {
+      if (task.kind === "suite") this.#reportAll(task, suites, status, detail);
+      else this.#report(titleOf(suites, task.name), status, 0, detail);
+    }
+  }
+}
+
+async function runHooks(hooks: readonly Hook[], kind: string, cleanups: Cleanup[]): Promise<void> {
+  for (const hook of hooks) {
+    const result = await withTimeout(hook.body, hook.timeoutMs, `${kind} hook`);
+    if (isCleanup(result)) cleanups.push(result);
+  }
+}
+
+/** The names from the outer suite to the test. The first suite is the file and has no name. */
+const titleOf = (suites: readonly Suite[], name: string) =>
+  [...suites.slice(1).map((suite) => suite.name), name].join(" ");

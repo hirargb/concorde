@@ -24,4 +24,4 @@ jobs:
       - name: Every check, in parallel
         env:
           WRANGLER_SEND_METRICS: 'false'
-        run: git clean -ffdxq -e node_modules && node --no-warnings "$HOME/insanely-fast-ci/bin/ffci.mjs" .
+        run: git clean -ffdxq -e node_modules && node --no-warnings "$HOME/insanely-fast-ci/bin/ffci.ts" .
