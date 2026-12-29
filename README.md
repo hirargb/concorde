@@ -2,7 +2,7 @@
 
 <p align="center">
   <b>1,617 tests in under 4 seconds.</b><br>
-  They took 206 with vitest. Same tests, same config, same results.
+  They took 206 with vitest. 1,616 results are the same, and one test still needs the real runtime.
 </p>
 
 <p align="center">
