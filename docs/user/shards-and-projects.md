@@ -1,18 +1,32 @@
-# Shards and vitest projects
+# Split a run over machines
 
-## Split the tests over machines
-
-Run one part on each machine, then join the reports:
+One machine too slow? Give each one a part:
 
 ```sh
-node --no-warnings concorde/apps/cli/src/ffci-test.ts --root . --shard 2/3 --json part2.json
-node --no-warnings concorde/apps/cli/src/ffci-merge.ts part1.json part2.json part3.json --json all.json
+ffci-test.ts --shard 1/3 --json part1.json
+ffci-test.ts --shard 2/3 --json part2.json
+ffci-test.ts --shard 3/3 --json part3.json
 ```
 
-All machines must have the same files. The merge fails when a part is missing, when a test file did not run exactly once, or when a
-test failed.
+Bring the reports together and join them:
 
-## Several projects in one config
+```sh
+ffci-merge.ts part1.json part2.json part3.json --json all.json
+```
 
-`test.projects` works with folders, patterns, config files and inline configs, and with `extends`. If one project needs a plugin or an
-option that Concorde lacks, that project runs in vitest and the others run in Concorde.
+The merge is strict. If a machine died and its report is missing, it fails:
+
+```
+part 2 of 3 is there 0 times
+```
+
+All machines need the same commit. The merge also fails if they saw different test
+files, or if a file didn't run exactly once.
+
+## Projects in one config
+
+If your vitest config has `test.projects`, just run `ffci-test.ts`. Folders,
+patterns, config files and inline projects all work, and so does `extends`.
+
+A project that needs a plugin Concorde doesn't know runs in vitest. The others
+still get the speed.

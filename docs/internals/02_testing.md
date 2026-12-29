@@ -1,23 +1,32 @@
 # Testing
 
-## What to test
+## Do you need a new test?
 
-Every fix needs proof in its pull request. It needs a permanent test when the bug could come back unnoticed and would give a wrong
-result, lose data, leave a process behind or open a security hole.
+Every fix needs proof. Put it in the pull request.
 
-- Extend an existing test before you add a new one.
-- Test at the lowest level that fails without the fix.
-- Compare with vitest where you can. A test project that both runners execute proves more than an assertion we wrote ourselves.
-- Skip a test only for missing packages, and say which ones.
+A permanent test is for a bug that could come back quietly and give a wrong result,
+lose data, leave a process running or open a security hole. For anything else, the
+proof is enough. If a test nearby almost covers it, extend that one.
 
-Unit tests sit beside their module. `packages/testkit` makes the small projects for the end-to-end tests.
+## Compare with vitest
 
-## Wait for an event, not for time
+Whenever you can, run the same test project in both and compare. An assertion we
+write ourselves only proves that we agree with ourselves.
 
-Await the promise, the message or the exit that marks the end. Poll only for something another process or the file system does, and give
-the loop an end.
+`packages/testkit` makes small projects for this. Unit tests sit next to their
+module.
 
-## The recorded answers of workerd
+## Change a Workers binding
 
-`packages/testkit/workerd` has questions to KV, queues, Durable Objects and the cache, with the answers of the real runtime. The
-simulation must give the same ones. Record the answer from workerd first, then change the simulation.
+Ask the real runtime first. `packages/testkit/workerd` has the questions and
+workerd's answers. Record the new answer there, watch the test fail, then change the
+simulation.
+
+## Don't sleep
+
+Wait for the promise, the message or the exit that says it's done. Poll only for
+another process or the file system, and always give up at some point.
+
+## Skip only for missing packages
+
+Say which one is missing. A skipped test that nobody understands is worse than none.

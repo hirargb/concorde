@@ -1,20 +1,32 @@
-# Coverage
+# Get coverage
 
 ```sh
-node --no-warnings concorde/apps/cli/src/ffci-test.ts --root . --coverage
+ffci-test.ts --coverage
 ```
 
-This makes the reports of `test.coverage` in your vitest config and checks its `thresholds`. Every reporter works, because
-the project's own `@vitest/coverage-v8` writes the reports.
+You get the same reports that vitest writes, in the same place, and the run fails
+if you're under your `thresholds`. All of it comes from `test.coverage` in your
+vitest config.
 
-You need vitest 4 or 5, and a run of all files on one machine. The `istanbul` provider and thresholds for file patterns stop the run
-with an error.
+## What you need
 
-The percentages can differ a little from vitest, because esbuild and Vite place some code at slightly different positions:
+- Vitest 4 or 5, with `@vitest/coverage-v8` installed
+- A full run on one machine, so no `--changed`, `--shard` or file names
 
-| Project | Runner | Statements | Functions | Branches | Lines | Time |
+The `istanbul` provider doesn't work. Neither do thresholds for single files or
+folders.
+
+## Why a number can differ
+
+Vitest and Concorde compile your code with different tools, which can put a branch
+in a slightly different place. jotai came out the same. hono was off by up to 0.63
+points:
+
+| | | Statements | Functions | Branches | Lines | Time |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | jotai | vitest | 97.20% | 96.08% | 90.31% | 97.31% | 11.6 s |
 | | Concorde | 97.20% | 96.08% | 90.31% | 97.31% | 4.4 s |
 | hono | vitest | 97.84% | 97.67% | 95.50% | 97.81% | 12.2 s |
 | | Concorde | 97.62% | 97.68% | 94.87% | 97.81% | 7.2 s |
+
+If you sit right on a threshold, leave yourself some room.

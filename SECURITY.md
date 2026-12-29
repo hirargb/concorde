@@ -1,15 +1,21 @@
 # Security
 
-Report a vulnerability in private, with
-[GitHub's report form](https://github.com/hirargb/concorde/security/advisories/new). Please do not open a public issue for it.
+## Report a problem
 
-## What to expect from each part
+Please don't open a public issue. Use
+[GitHub's private form](https://github.com/hirargb/concorde/security/advisories/new)
+and tell us how to reproduce it. We'll answer there.
 
-- **The test runner is not a sandbox.** It runs the code of your project with your rights, as vitest does.
-- **The steps of `ffci.json` are shell commands.** Read that file before you run Concorde on a project you do not know.
-- **The server for coding agents** serves one project over stdin and stdout. An agent cannot choose another folder or reach a shell
-  through its arguments. A way around this is a vulnerability.
-- **The cache server** needs a token for every request, and the read token must never write. A path that leaves the cache folder, or an
-  entry that changes after it was written, is a vulnerability. The action results of Bazel may change. It has no encryption of its own.
+## What to expect from Concorde
 
-Concorde has had no external security audit.
+- **It's not a sandbox.** Your tests run with your rights, as they do in vitest.
+- **`ffci.json` contains shell commands.** Read it before you run `ffci.ts` in a
+  project you don't know.
+- **The agent server stays in one project.** If an agent can get out of it, or get
+  a shell through an argument, that's a security bug.
+- **The cache server needs a token for everything.** If the read token can write,
+  if a path leaves the cache folder, or if a finished entry changes, that's a
+  security bug. Bazel's action results are the exception, because they may change.
+- **The cache server doesn't encrypt.** Keep it on `127.0.0.1`, or put a proxy with
+  TLS in front.
+- **Nobody outside the project has audited it.**

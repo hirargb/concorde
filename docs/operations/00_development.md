@@ -1,27 +1,40 @@
 # Development
 
-You need Node 26. There is nothing to install.
+You need Node 26. There's no install and no build, so this works right after you
+clone:
 
 ```sh
 node --no-warnings scripts/check-conventions.ts
 node --no-warnings --test 'apps/**/*.test.ts' 'packages/**/*.test.ts' 'scripts/**/*.test.ts'
 ```
 
-## The end-to-end tests
+You'll see skipped tests. They need vitest, and this repository has no packages.
 
-They need vitest and esbuild from another project. Point `FFCI_LIBS` at its folder:
+## Run the skipped tests
 
-```sh
-FFCI_LIBS=path/to/project node --no-warnings --test 'packages/runner/**/*.test.ts'
-```
-
-The React test also needs `jsdom` and `react-dom` there, and the coverage test needs `@vitest/coverage-v8`. Without them, these tests are
-skipped and the output says so. GitHub skips them, so run them before you open a pull request, with vitest 3, 4 and 5 if you can.
-
-## The type check
-
-It borrows TypeScript and the types of Node from another project:
+Lend it the packages of another project:
 
 ```sh
-node <project>/node_modules/typescript/bin/tsc -p . --typeRoots <project>/node_modules/@types
+FFCI_LIBS=/path/to/project node --no-warnings --test 'packages/runner/**/*.test.ts'
 ```
+
+The project needs vitest and esbuild. The React test also wants `jsdom` and
+`react-dom`, and the coverage test wants `@vitest/coverage-v8`.
+
+**GitHub skips these too, so run them before you open a pull request.** If you can,
+do it with vitest 3, 4 and 5. They differ more than you'd think.
+
+## Check the types
+
+This also borrows from another project:
+
+```sh
+node /path/to/project/node_modules/typescript/bin/tsc -p . --typeRoots /path/to/project/node_modules/@types
+```
+
+No output means no errors.
+
+## Find your way around
+
+[AGENTS.md](../../AGENTS.md) has the map of the packages and the code rules.
+[How it works](../internals/01_architecture.md) explains the ideas behind them.

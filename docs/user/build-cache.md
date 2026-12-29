@@ -1,22 +1,57 @@
-# A build cache for Nx, Turborepo and Bazel
+# Share a build cache
+
+Nx, Turborepo and Bazel can reuse work from another machine if you give them a
+cache. This is a small one you run yourself.
+
+**It's early.** We tested it against each tool's published interface, not with the
+tools themselves. Try it on a small project first.
+
+## Start it
 
 ```sh
-FFCI_CACHE_TOKEN=<secret> node --no-warnings concorde/apps/cache-server/src/ffci-cache.ts ./cache
+mkdir cache
+FFCI_CACHE_TOKEN=$(openssl rand -hex 32) node --no-warnings concorde/apps/cache-server/src/ffci-cache.ts cache
 ```
 
-Start it with an empty folder and a secret of at least 32 characters. It listens on port 7650 of this machine.
+Look for `The cache is at http://127.0.0.1:7650`. In real use, keep the token
+somewhere safe, because every client needs it.
 
-| Tool | Settings |
-| --- | --- |
-| Nx | `NX_SELF_HOSTED_REMOTE_CACHE_SERVER=http://127.0.0.1:7650` and `NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN` |
-| Turborepo | `TURBO_API=http://127.0.0.1:7650`, `TURBO_TOKEN`, and `TURBO_TEAM` with any name |
-| Bazel | `--remote_cache=http://127.0.0.1:7650/bazel/v1` and `--remote_header="Authorization=Bearer <secret>"` |
+## Connect your tool
 
-Set `FFCI_CACHE_READ_TOKEN` to a second secret for jobs that may read the cache but not change it. Pull requests are the usual case.
+**Nx**
 
-To reach it from other machines, use `--host` and put a proxy with TLS in front. The server itself does not encrypt.
+```sh
+export NX_SELF_HOSTED_REMOTE_CACHE_SERVER=http://127.0.0.1:7650
+export NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN=<token>
+```
 
-At 20 GB, or the size you set with `--max-gb`, it deletes the entries that nobody used for the longest time.
+**Turborepo**, where the team can be any name
 
-The tests follow the published interface of each tool. The tools themselves have not been run against it yet, so try it on a small
-project first.
+```sh
+export TURBO_API=http://127.0.0.1:7650
+export TURBO_TOKEN=<token>
+export TURBO_TEAM=team
+```
+
+**Bazel**, in `.bazelrc`
+
+```
+build --remote_cache=http://127.0.0.1:7650/bazel/v1
+build --remote_header="Authorization=Bearer <token>"
+```
+
+## Protect it from pull requests
+
+Someone who can write to your cache can put a bad build in it. Set
+`FFCI_CACHE_READ_TOKEN` to a second token and give pull requests that one. It can
+only read.
+
+## Open it to other machines
+
+Add `--host 0.0.0.0`, and put a proxy with TLS in front. Without the proxy, the
+token crosses your network in plain text.
+
+## Keep it small
+
+At 20 GB it deletes whatever nobody used for longest. Change the size with
+`--max-gb 50`.

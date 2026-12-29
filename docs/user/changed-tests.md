@@ -1,28 +1,47 @@
-# Run only the tests a change affects
+# Run only what you changed
 
 ```sh
-node --no-warnings concorde/apps/cli/src/ffci-test.ts --root . --changed --why
+ffci-test.ts --changed
 ```
 
-`--changed` leaves out a test file that passed before and that no change since then affects. Use it on a branch for a quick answer.
-**Run all tests before you merge.**
+The first time, everything runs. After that, a test file runs only if your edit
+can affect it.
 
-Concorde records which functions each test file ran. A file runs again when one of these changed:
+## See why a file ran
 
-- the text of a function it ran, or the top level of a module it uses
+Say `cart.ts` has two functions, `price` and `label`, and each has its own test
+file. Change `price`, then ask for the reasons:
+
+```sh
+ffci-test.ts --changed --why
+```
+
+```
+RAN test/price.test.ts: src/cart.ts changed
+1 files did not run: they passed before, and no change affects them.
+```
+
+Both tests import `cart.ts`, but only one of them calls `price`. Concorde tracks
+functions, not just files, so the other one is left alone.
+
+## What counts as a change
+
+A test file runs again if you touch any of these:
+
+- a function it called, or the top level of a module it uses
 - a file or a Worker variable it read, or its snapshots
-- the configuration, the lockfile or the version of Node
+- your vitest config, your lockfile or your Node version
 
-A new database migration affects every file that applies the migrations.
+A new database migration reruns every file that applies the migrations.
 
-Some files always run, because their inputs cannot be known. These start a process, use the network modules of Node or write files.
-Files that vitest runs always run too.
+Some files run every time, because nobody can tell what they depend on. Those are
+the files that start a process, open a network connection or write to disk, and
+the ones that vitest runs.
 
-The output says how many files did not run. The report has their last results, marked with `isReused`.
+## When not to use it
 
-## What it cannot see
+**Run everything before you merge.** `--changed` can't see that a date passed or
+that a server gave a new answer.
 
-A result that depends on the date, or on a server that `fetch` reaches, can change while your code does not. `--changed` does not
-notice that.
-
-Recording the functions costs time. When your change affects every file, a normal run is faster.
+It also won't help if you change something that every test uses. Tracking takes
+time, so a plain run is quicker then.

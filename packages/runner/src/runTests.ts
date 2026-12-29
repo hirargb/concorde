@@ -315,7 +315,8 @@ async function select(
   try {
     return { selection: await Selection.create(...args), selectionProblem: null };
   } catch (error) {
-    return { selection: null, selectionProblem: describeError(error) };
+    const problem = error instanceof ProjectError ? error.message : describeError(error);
+    return { selection: null, selectionProblem: problem };
   }
 }
 
