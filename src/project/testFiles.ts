@@ -13,6 +13,8 @@ export interface TestFile extends ModuleUse {
   readonly environment: string;
   /** Changes when the text of the file changes. */
   readonly hash: string;
+  /** The length of the text. */
+  readonly size: number;
 }
 
 interface Tinyglobby {
@@ -51,6 +53,7 @@ export function findTestFiles(root: string, config: ProjectConfig): TestFile[] {
         environment: environmentOf(file, source, config),
         ...readModuleUse(source),
         hash: hash("sha1", source),
+        size: source.length,
       };
     });
 }

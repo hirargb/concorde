@@ -1,15 +1,7 @@
 import * as path from "node:path";
 
 import { ProjectError } from "../errors.ts";
-import { requireFromVitest } from "../projectRequire.ts";
-import type { Esbuild } from "./esbuild.ts";
-import {
-  type Alias,
-  DEFAULT_INCLUDE,
-  defaultExcludeOf,
-  readVitestConfig,
-  toAliases,
-} from "./vitestConfig.ts";
+import { type Alias, DEFAULT_INCLUDE, toAliases, type VitestConfig } from "./vitestConfig.ts";
 import { readWorkerConfig, type WorkerConfig } from "./workerConfig.ts";
 
 /** What happens to mocks before each test. */
@@ -47,14 +39,11 @@ function toRetry(retry: unknown = 0): number {
   throw new ProjectError("the vitest config uses what ffci lacks: test.retry with conditions");
 }
 
-export async function loadConfig(
+export function toProjectConfig(
   projectRoot: string,
-  esbuild: Esbuild,
-  configFile?: string,
-): Promise<ProjectConfig> {
-  const { version } = requireFromVitest(projectRoot)("vitest/package.json");
-  const defaultExclude = defaultExcludeOf(version);
-  const config = await readVitestConfig(projectRoot, esbuild, defaultExclude, configFile);
+  config: VitestConfig,
+  defaultExclude: readonly string[],
+): ProjectConfig {
   const { test = {}, resolve = {} } = config;
   const root = path.resolve(projectRoot, config.root ?? ".");
   const pool = test.poolOptions?.workers;

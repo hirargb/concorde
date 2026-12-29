@@ -5,6 +5,7 @@ import { describe, test } from "node:test";
 
 import { createProject, FIRST_SPEC_LINE, needsLibraries } from "../testkit/project.ts";
 import { TOOL_VERSION } from "./plan.ts";
+import { mergeShards } from "./mergeShards.ts";
 import { type RunOptions, type RunReport, runTests } from "./runTests.ts";
 
 const run = (root: string, options: Partial<RunOptions> = {}) =>
@@ -174,6 +175,52 @@ test("a test runs again after a failure only when that is allowed", needsLibrari
   });
   // The option of the run is for the tests that do not have their own.
   assert.equal(retriesOf(await run(root, { retry: 2 }))["none"], "passed 2");
+});
+
+describe("one run on several machines", needsLibraries, () => {
+  const specs = Object.fromEntries(
+    ["a", "b", "c", "d", "e"].map((name, i) => [
+      name,
+      `it("x", () => {}); // ${"-".repeat(i * 9)}`,
+    ]),
+  );
+  const runParts = async (root: string, count: number) => {
+    const reports: RunReport[] = [];
+    for (let index = 1; index <= count; index++) {
+      // As in the real use, the report travels as JSON.
+      const report = await run(root, { shard: { index, count } });
+      reports.push(JSON.parse(JSON.stringify(report)));
+    }
+    return reports;
+  };
+
+  test("the parts together are the whole run", async (t) => {
+    const root = createProject(t, specs);
+    const parts = await runParts(root, 3);
+    assert.deepEqual(parts.map(({ files }) => files.length).sort(), [1, 2, 2]);
+    const merged = mergeShards(parts);
+    assert.deepEqual([merged.ok, merged.counts.passed], [true, 5]);
+    const more = await runParts(root, 7);
+    assert.equal(mergeShards(more).counts.passed, 5, "a part may be empty");
+  });
+
+  test("a failure in one part turns the merge red", async (t) => {
+    const root = createProject(t, { ...specs, c: `it("x", () => expect(1).toBe(2));` });
+    assert.equal(mergeShards(await runParts(root, 2)).ok, false);
+  });
+
+  test("a set that is not complete is refused", async (t) => {
+    const parts = await runParts(createProject(t, specs), 3);
+    const [first, second, third] = parts;
+    assert.ok(first && second && third);
+    assert.throws(() => mergeShards([]), /no report/);
+    assert.throws(() => mergeShards([first, second]), /part 3 of 3 is there 0 times/);
+    assert.throws(() => mergeShards([first, second, second]), /part 2 of 3 is there 2 times/);
+    const otherCode = { ...third, allFiles: [...third.allFiles, "test/new.spec.ts"] };
+    assert.throws(() => mergeShards([first, second, otherCode]), /the same test files/);
+    const lost = { ...third, files: third.files.slice(1) };
+    assert.throws(() => mergeShards([first, second, lost]), /did not run exactly once: test/);
+  });
 });
 
 describe("faults that must turn the run red", needsLibraries, () => {

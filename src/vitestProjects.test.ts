@@ -6,7 +6,7 @@ import { describe, test } from "node:test";
 import { createVitestProject, needsLibraries, needsReact } from "../testkit/project.ts";
 import { runWithVitest } from "./confirm.ts";
 import { readPlan } from "./plan.ts";
-import type { FileResult } from "./results.ts";
+import { type FileResult, labelOf } from "./results.ts";
 import { type RunOptions, runTests } from "./runTests.ts";
 
 const run = (root: string, options: Partial<RunOptions> = {}) =>
@@ -163,7 +163,10 @@ describe("plain vitest projects", needsLibraries, () => {
   test("each result is the same as in vitest", async (t) => {
     const root = createVitestProject(t, PARITY_FILES);
     const files = Object.keys(PARITY_FILES).filter((name) => name.endsWith(".test.ts"));
-    const [fast, original] = await Promise.all([run(root), runWithVitest(root, undefined, files)]);
+    const [fast, original] = await Promise.all([
+      run(root),
+      runWithVitest({ root, project: null, projectRoot: root }, files),
+    ]);
     const expected = statuses(original);
     assert.ok(expected.some((line) => line.endsWith(": failed")));
     assert.ok(expected.some((line) => line.endsWith(": passed")));
@@ -363,3 +366,118 @@ test(
     assert.equal(report.counts.passed, 2);
   },
 );
+
+describe("a config with several projects", needsLibraries, () => {
+  const config = `
+    import { defineConfig } from "vitest/config";
+    export default defineConfig({
+      test: {
+        env: { FROM: "main" },
+        exclude: ["**/left-out.test.ts"],
+        projects: [
+          "packages/*",
+          { extends: true, test: { name: "extended", include: ["shared/*.test.ts"] } },
+          async () => ({ test: { name: "alone", include: ["shared/one.test.ts"], env: { FROM: "own" } } }),
+        ],
+      },
+    });
+  `;
+  const fromTest = (expected: string) =>
+    `import { expect, it } from "vitest";
+    it("reads the variable", () => expect(process.env.FROM).toBe(${expected}));
+    it("fails", () => { throw new Error("here"); });`;
+  const files = {
+    "vitest.config.ts": config,
+    "packages/a/package.json": `{ "name": "@scope/a" }`,
+    "packages/a/vitest.config.ts": `export default { test: { env: { FROM: "a" }, globals: true } };`,
+    "packages/a/src/a.test.ts": `it("has globals and its own settings", () => expect(process.env.FROM).toBe("a"));`,
+    "packages/b/test/b.test.ts": fromTest(`"main"`),
+    "shared/one.test.ts": fromTest(`"main"`),
+    "shared/left-out.test.ts": `throw new Error("this file is excluded");`,
+  };
+  const summarize = (results: readonly FileResult[]) =>
+    results
+      .flatMap((result) =>
+        result.tests.map(({ name, status }) => `${labelOf(result)} > ${name}: ${status}`),
+      )
+      .sort();
+
+  test("each project has its own files and settings, as in vitest", async (t) => {
+    const root = createVitestProject(t, files);
+    const report = await run(root);
+    assert.deepEqual(summarize(report.files), [
+      "|@scope/a| packages/a/src/a.test.ts > has globals and its own settings: passed",
+      "|alone| shared/one.test.ts > fails: failed",
+      "|alone| shared/one.test.ts > reads the variable: failed",
+      "|b| packages/b/test/b.test.ts > fails: failed",
+      "|b| packages/b/test/b.test.ts > reads the variable: passed",
+      "|extended| shared/one.test.ts > fails: failed",
+      "|extended| shared/one.test.ts > reads the variable: passed",
+    ]);
+    // Vitest gets the name of the project, so it gives the result of the right one.
+    const confirmed = await run(root, { confirm: true });
+    assert.deepEqual(summarize(confirmed.files), summarize(report.files));
+    assert.equal(confirmed.files.filter(({ runner }) => runner === "vitest").length, 3);
+  });
+
+  test("vitest runs only the project that this tool cannot run", async (t) => {
+    const plugin = `export default () => ({ name: "changes-code", transform: () => null });`;
+    const root = createVitestProject(t, {
+      "vitest.config.ts": `export default { test: { projects: ["packages/*"] } };`,
+      "packages/a/a.test.ts": `import { it } from "vitest"; it("a", () => {});`,
+      "packages/b/plugin.mjs": plugin,
+      "packages/b/vitest.config.ts": `
+        import plugin from "./plugin.mjs";
+        export default { plugins: [plugin()] };
+      `,
+      "packages/b/b.test.ts": `import { it } from "vitest"; it("b", () => {});`,
+    });
+    const report = await run(root, { confirm: true });
+    const runners = report.files.map(({ file, runner }) => `${file}: ${runner}`);
+    assert.deepEqual(runners, ["packages/a/a.test.ts: ffci", "packages/b/b.test.ts: vitest"]);
+    assert.ok(report.ok);
+    assert.match(report.vitestProjects.join(), /^b: .*changes-code/);
+    await assert.rejects(run(root), /changes-code/);
+  });
+
+  test("a project that does not compile does not stop the others", async (t) => {
+    const root = createVitestProject(t, {
+      "vitest.config.ts": `export default { test: { projects: ["packages/*"] } };`,
+      "packages/a/a.test.ts": `import { it } from "vitest"; it("a", () => {});`,
+      "packages/b/b.test.ts": `import { it } from "vitest"; it("b", () => { this is not code });`,
+    });
+    const report = await run(root, { confirm: true });
+    assert.deepEqual([report.ok, report.counts.passed], [false, 1]);
+    assert.match(report.vitestProjects.join(), /^b: cannot compile/);
+    assert.match(String(report.files[1]?.error), /./);
+  });
+
+  test("a config may use a package that is an ES module", async (t) => {
+    const root = createVitestProject(t, {
+      "vitest.config.ts": `
+        import { createRequire } from "node:module";
+        import settings from "settings";
+        const require = createRequire(import.meta.url);
+        export default { test: { env: { FROM: settings(), DIR: __dirname, B: typeof require } } };
+      `,
+      "a.test.ts": `
+        import { expect, it } from "vitest";
+        it("reads", () => expect([process.env.FROM, process.env.B]).toEqual(["esm", "function"]));
+      `,
+    });
+    const directory = path.join(root, "node_modules/settings");
+    fs.mkdirSync(directory);
+    fs.writeFileSync(path.join(directory, "package.json"), `{ "type": "module", "main": "i.js" }`);
+    fs.writeFileSync(
+      path.join(directory, "i.js"),
+      `export default () => "esm"; export const a = 1;`,
+    );
+    assert.equal((await run(root)).counts.passed, 1);
+  });
+
+  test("a project that does not exist is an error", async (t) => {
+    const missing = `export default { test: { projects: ["packages/none"] } };`;
+    const root = createVitestProject(t, { "vitest.config.ts": missing });
+    await assert.rejects(run(root), /names packages\/none, which does not exist/);
+  });
+});

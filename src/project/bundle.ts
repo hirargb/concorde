@@ -35,7 +35,16 @@ export interface Bundle {
 }
 
 /** Large tools for Node that a test uses but that cannot be, or need not be, in a bundle. */
-const LOADED_BY_NODE = ["@babel/core", "esbuild", "happy-dom", "jsdom", "typescript", "vite"];
+const LOADED_BY_NODE = [
+  "@babel/core",
+  "esbuild",
+  "happy-dom",
+  "jsdom",
+  "miniflare",
+  "typescript",
+  "vite",
+  "wrangler",
+];
 const TYPESCRIPT_LOADERS: Readonly<Record<string, string>> = {
   ".ts": "ts",
   ".mts": "ts",
@@ -276,9 +285,12 @@ const importMeta = (filter: RegExp, rewritten: ReadonlySet<string>): Plugin => (
         .filter(([name]) => !new RegExp(`\\b(?:var|let|const)\\s+${name}\\b`).test(source))
         .map(([name, value]) => `var ${name} = ${JSON.stringify(value)};`)
         .join(" ");
-      const expanded = source.includes("import.meta.glob")
-        ? expandGlobImports(source, args.path)
-        : source;
+      // Vite does not change the code of packages, and some have this text in a string.
+      const isPackage = args.path.includes("/node_modules/");
+      const expanded =
+        !isPackage && source.includes("import.meta.glob")
+          ? expandGlobImports(source, args.path)
+          : source;
       const code = isRewritten
         ? rewriteModuleUse(expanded, args.path, `${BUNDLE_PARAMETERS[1]}.reload`)
         : expanded;

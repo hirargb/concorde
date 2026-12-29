@@ -1,8 +1,7 @@
 import * as fs from "node:fs";
-import { createRequire } from "node:module";
+import { registerHooks } from "node:module";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
-import * as vm from "node:vm";
 
 import { ProjectError } from "../errors.ts";
 import type { Esbuild, Plugin } from "./esbuild.ts";
@@ -158,51 +157,65 @@ export function defaultExcludeOf(vitestVersion: string): readonly string[] {
 }
 
 export async function readVitestConfig(
-  root: string,
+  file: string,
   esbuild: Esbuild,
   defaultExclude: readonly string[],
-  configFile?: string,
 ): Promise<VitestConfig> {
-  const file = findConfigFile(root, configFile);
   const { outputFiles } = await esbuild.build({
     entryPoints: [file],
     bundle: true,
     packages: "external",
     write: false,
-    format: "cjs",
+    format: "esm",
     platform: "node",
     logLevel: "silent",
     define: {
       "import.meta.url": JSON.stringify(pathToFileURL(file).href),
       "import.meta.dirname": JSON.stringify(path.dirname(file)),
       "import.meta.filename": JSON.stringify(file),
+      __dirname: JSON.stringify(path.dirname(file)),
+      __filename: JSON.stringify(file),
     },
     plugins: [configFunctions(defaultExclude)],
   });
-  const module: { exports: { default?: unknown } } = { exports: {} };
-  const require = createRequire(file);
-  const parameters = {
-    module,
-    exports: module.exports,
-    require,
-    __projectRequire: require,
-    __dirname: path.dirname(file),
-    __filename: file,
-  };
-  vm.compileFunction(
-    outputFiles[0]?.text ?? "",
-    Object.keys(parameters),
-  )(...Object.values(parameters));
-  const exported = module.exports.default;
+  const exported = await importSource(file, outputFiles[0]?.text ?? "");
   const config: VitestConfig | undefined = await (typeof exported === "function"
     ? exported({ mode: "test", command: "serve" })
     : exported);
   if (!config) throw new ProjectError(`${file} has no default export`);
-  await rejectUnsupported(config);
   return config;
 }
 
-function findConfigFile(root: string, configFile: string | undefined): string {
+let importedSources = 0;
+
+/**
+ * Imports a text as if it were the file, so that its imports resolve from there. A config is always
+ * loaded as an ES module, because some Vite plugins export something else to require().
+ */
+async function importSource(file: string, source: string): Promise<unknown> {
+  // The number makes each import new, because Node keeps the modules by their address.
+  const url = `${pathToFileURL(file).href}?ffci=${importedSources++}`;
+  const declaresRequire = /\b(?:const|let|var|function)\s+require\b/.test(source);
+  const header = [
+    `import { createRequire as __createRequire } from "node:module";`,
+    `const __projectRequire = __createRequire(${JSON.stringify(file)});`,
+    declaresRequire ? "" : "const require = __projectRequire;",
+  ].join(" ");
+  const hooks = registerHooks({
+    load: (address, context, nextLoad) =>
+      address === url
+        ? { format: "module", source: `${header}\n${source}`, shortCircuit: true }
+        : nextLoad(address, context),
+  });
+  try {
+    const module: { readonly default?: unknown } = await import(url);
+    return module.default;
+  } finally {
+    hooks.deregister();
+  }
+}
+
+export function findConfigFile(root: string, configFile?: string): string {
   if (configFile !== undefined) return path.resolve(root, configFile);
   const file = CONFIG_FILES.map((name) => path.join(root, name)).find(fs.existsSync);
   if (file) return file;
@@ -210,7 +223,7 @@ function findConfigFile(root: string, configFile: string | undefined): string {
 }
 
 /** An option that is ignored could make a broken test pass, so an unknown one stops the run. */
-async function rejectUnsupported({ plugins = [], define, test = {} }: VitestConfig) {
+export async function rejectUnsupported({ plugins = [], define, test = {} }: VitestConfig) {
   const known = new Set([...SUPPORTED_OPTIONS, ...OPTIONS_WITHOUT_EFFECT]);
   const options = Object.keys(test).filter((key) => !known.has(key) && isSet(test[key]));
   const resolved: unknown[] = await Promise.all(plugins.flat(Number.POSITIVE_INFINITY));
