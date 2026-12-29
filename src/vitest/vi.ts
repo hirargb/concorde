@@ -13,6 +13,8 @@ interface WaitOptions {
 
 /** The part of vitest's `vi` that needs no module mocks. */
 export function createVi(spies: SpyLibrary, collector: Collector, resetModules: () => void) {
+  // The timer of the platform, which is virtual for a Worker, and not one that the test sets later.
+  const { setTimeout } = globalThis;
   const globals = new Stubs(globalThis);
   const environment = new Stubs(process.env);
   let timers: FakeTimers | null = null;
@@ -24,7 +26,7 @@ export function createVi(spies: SpyLibrary, collector: Collector, resetModules: 
     throw new Error("Timers are not mocked. Try calling vi.useFakeTimers() first.");
   };
 
-  /** Calls back until it gives a result, on real time or on the fake time. */
+  /** Calls back until it gives a result, on the time of the platform or on the fake time. */
   const poll = async <T>(
     attempt: () => Promise<{ readonly value: T } | null>,
     options: WaitOptions | number = {},
@@ -37,7 +39,7 @@ export function createVi(spies: SpyLibrary, collector: Collector, resetModules: 
       if (result) return result.value;
       if (waited >= timeout) throw onTimeout();
       if (timers) await timers.advanceByAsync(interval);
-      else await new Promise((resolve) => realTime.setTimeout(resolve, interval));
+      else await new Promise((resolve) => setTimeout(resolve, interval));
     }
   };
 

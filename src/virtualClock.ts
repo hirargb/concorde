@@ -84,6 +84,11 @@ export class VirtualClock {
     });
   }
 
+  /** The time of day, in milliseconds since 1970. */
+  now(): number {
+    return this.#realDateNow() + this.#skippedMs;
+  }
+
   advance(ms: number): void {
     this.#skippedMs += ms;
   }
@@ -100,7 +105,7 @@ export class VirtualClock {
   }
 
   #createDate(): DateConstructor {
-    return createDate(() => this.#realDateNow() + this.#skippedMs);
+    return createDate(() => this.now());
   }
 
   #now(): number {

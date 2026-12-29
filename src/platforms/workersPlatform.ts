@@ -5,7 +5,12 @@ import type { WorkerConfig } from "../project/workerConfig.ts";
 import { R2Bucket } from "../r2.ts";
 import type { InputTracker } from "../selection/inputs.ts";
 import { VirtualClock } from "../virtualClock.ts";
-import { createCloudflareTest } from "./cloudflareTest.ts";
+import { CacheStorage } from "../workers/cache.ts";
+import { DurableObjects } from "../workers/durableObjects/durableObjects.ts";
+import { createCloudflareWorkers } from "../workers/entrypoints.ts";
+import { KvNamespace } from "../workers/kv.ts";
+import { QueueBroker, WorkerQueue } from "../workers/queue.ts";
+import { createCloudflareTest, MainWorker } from "./cloudflareTest.ts";
 import { rememberGlobals } from "./globals.ts";
 import { type FileScope, NO_ISOLATION, type Platform } from "./platform.ts";
 import { installWorkersGlobals } from "./workersGlobals.ts";
@@ -16,12 +21,20 @@ export class WorkersPlatform implements Platform {
   readonly #history: History;
   readonly #clock = new VirtualClock();
   readonly #restoreGlobals: () => void;
+  /** The timers and the time for what runs outside the test, so a mock in the test cannot stop them. */
+  readonly #host;
 
   constructor(config: WorkerConfig, history: History) {
     this.#config = config;
     this.#history = history;
     installWorkersGlobals();
     this.#clock.install();
+    const { setTimeout, clearTimeout } = globalThis;
+    this.#host = {
+      setTimeout: (callback: () => void, ms: number): unknown => setTimeout(callback, ms),
+      clearTimeout: (timer: unknown) => clearTimeout(Number(timer)),
+      now: () => this.#clock.now(),
+    };
     this.#restoreGlobals = rememberGlobals();
   }
 
@@ -30,7 +43,7 @@ export class WorkersPlatform implements Platform {
     loadMain: () => Promise<unknown>,
     inputs: InputTracker | null,
   ): Promise<FileScope> {
-    const { vars, d1Bindings, r2Bindings, isolatedStorage } = this.#config;
+    const { vars, d1Bindings, r2Bindings, kvBindings, isolatedStorage } = this.#config;
     // Two writes never share a millisecond on D1, because each one is a round trip.
     const onWrite = () => this.#clock.advance(1);
     const stores = new Map<string, IsolatedStore>();
@@ -39,17 +52,48 @@ export class WorkersPlatform implements Platform {
     }
     for (const binding of r2Bindings) stores.set(binding, new R2Bucket());
 
-    const bindings = { ...vars, ...Object.fromEntries(stores) };
+    for (const binding of kvBindings) stores.set(binding, new KvNamespace(this.#host.now));
+
+    const bindings: Record<string, unknown> = { ...vars, ...Object.fromEntries(stores) };
     const env = inputs ? inputs.wrapVariables(bindings) : bindings;
+    const worker = new MainWorker(env, loadMain);
+    Object.assign(bindings, this.#createQueues(worker));
+    const objects = new DurableObjects();
+    const main = { file: this.#config.main ?? "the Worker", load: loadMain };
+    for (const { binding, ...objectClass } of this.#config.durableObjects) {
+      bindings[binding] = objects.bind(objectClass, main, { env, ...this.#host });
+    }
+    const caches = new CacheStorage(this.#host.now);
+    Object.assign(globalThis, { caches });
+
+    const isolated = [...stores.values(), objects, caches];
     return {
-      isolation: isolatedStorage ? isolate([...stores.values()]) : NO_ISOLATION,
-      modules: new Map([["cloudflare:test", createCloudflareTest(env, loadMain)]]),
+      isolation: isolatedStorage ? isolate(isolated) : NO_ISOLATION,
+      modules: new Map<string, object>([
+        ["cloudflare:test", createCloudflareTest(env, worker)],
+        ["cloudflare:workers", createCloudflareWorkers(env)],
+      ]),
       close: async () => {
         this.#restoreGlobals();
+        for (const store of isolated) store[Symbol.dispose]();
         this.#clock.reset();
-        for (const store of stores.values()) store[Symbol.dispose]();
       },
     };
+  }
+
+  #createQueues(worker: MainWorker): Readonly<Record<string, WorkerQueue>> {
+    const { queueProducers, queueConsumers, hasJsonQueues } = this.#config;
+    const broker = new QueueBroker(queueConsumers, {
+      ...this.#host,
+      dispatch: (queue, messages) => worker.handleQueue(queue, messages),
+    });
+    const type = hasJsonQueues ? "json" : "v8";
+    return Object.fromEntries(
+      queueProducers.map(({ binding, queue, delay }) => [
+        binding,
+        new WorkerQueue(broker, queue, type, delay),
+      ]),
+    );
   }
 }
 

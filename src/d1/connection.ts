@@ -7,7 +7,8 @@ import {
   isForbidden,
   MAX_BOUND_PARAMETERS,
   type Row,
-  toCell,
+  type ToCell,
+  toJsonCell,
 } from "./sql.ts";
 
 const RESULT_CODES: Readonly<Record<number, string>> = {
@@ -39,16 +40,20 @@ interface Plan {
   readonly rest: string | null;
 }
 
-type RowReader<T> = (statement: StatementSync, params: readonly SQLInputValue[]) => T[];
+type RowReader<T> = (
+  statement: StatementSync,
+  params: readonly SQLInputValue[],
+  toCell: ToCell,
+) => T[];
 
-const readObjects: RowReader<Row> = (statement, params) =>
+const readObjects: RowReader<Row> = (statement, params, toCell) =>
   statement.all(...params).map((row) => {
     const cells: Row = {};
     for (const column in row) cells[column] = toCell(row[column] ?? null);
     return cells;
   });
 
-const readArrays: RowReader<Cell[]> = (statement, params) => {
+const readArrays: RowReader<Cell[]> = (statement, params, toCell) => {
   // Arrays keep both values when a join returns two columns with one name.
   statement.setReturnArrays(true);
   try {
@@ -70,14 +75,17 @@ function toSqlError(cause: unknown): SqlError {
   return new SqlError(code ? `${message}: ${code}` : message, { cause });
 }
 
-/** One in-memory SQLite database that behaves like the one behind D1. */
+/** One in-memory SQLite database that behaves like the ones behind D1 and Durable Objects. */
 export class Connection implements Disposable {
   // D1 reads a double-quoted name that is no column as a string, and node:sqlite does not by default.
   readonly #database = new DatabaseSync(":memory:", { enableDoubleQuotedStringLiterals: true });
   readonly #plans = new Map<string, Plan>();
   readonly #counters: StatementSync;
 
-  constructor(image?: Uint8Array) {
+  readonly #toCell: ToCell;
+
+  constructor(image?: Uint8Array, toCell: ToCell = toJsonCell) {
+    this.#toCell = toCell;
     if (image) {
       this.#database.deserialize(image);
       this.#database.exec("PRAGMA foreign_keys=ON");
@@ -122,6 +130,10 @@ export class Connection implements Disposable {
     this.#database.exec(`ROLLBACK TO ${name}; RELEASE ${name}`);
   }
 
+  release(name: string): void {
+    this.#database.exec(`RELEASE ${name}`);
+  }
+
   serialize(): Uint8Array {
     return this.#database.serialize();
   }
@@ -154,7 +166,9 @@ export class Connection implements Disposable {
       throw new SqlError("Wrong number of parameter bindings for SQL query.");
     }
     const before = this.#readCounters();
-    const rows = readWithLargeIntegers(plan.statement, params, read);
+    const rows = readWithLargeIntegers(plan.statement, params, (statement, values) =>
+      read(statement, values, this.#toCell),
+    );
     const after = this.#readCounters();
     return { rows, changes: after.changes - before.changes, lastRowId: after.lastRowId };
   }
@@ -187,7 +201,7 @@ export class Connection implements Disposable {
 function readWithLargeIntegers<T>(
   statement: StatementSync,
   params: readonly SQLInputValue[],
-  read: RowReader<T>,
+  read: (statement: StatementSync, params: readonly SQLInputValue[]) => T[],
 ): T[] {
   try {
     return read(statement, params);

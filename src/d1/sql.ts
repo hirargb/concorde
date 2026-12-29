@@ -3,7 +3,7 @@ import type { SQLInputValue, SQLOutputValue } from "node:sqlite";
 /** D1 refuses a query with more bound parameters than this. */
 export const MAX_BOUND_PARAMETERS = 100;
 
-export type Cell = null | number | string | number[];
+export type Cell = null | number | string | number[] | ArrayBuffer;
 export type Row = Record<string, Cell>;
 
 const LITERALS_AND_PARAMETERS =
@@ -39,9 +39,13 @@ export function toBoundValue(value: unknown): SQLInputValue {
   );
 }
 
+export type ToCell = (value: SQLOutputValue) => Cell;
+
 /** D1 sends rows as JSON: a blob arrives as a number array, and a large integer loses precision. */
-export function toCell(value: SQLOutputValue): Cell {
+export const toJsonCell: ToCell = (value) =>
+  value instanceof Uint8Array ? Array.from(value) : toCell(value);
+
+export const toCell: ToCell = (value) => {
   if (typeof value === "bigint") return Number(value);
-  if (value instanceof Uint8Array) return Array.from(value);
-  return value;
-}
+  return value instanceof Uint8Array ? new Uint8Array(value).buffer : value;
+};

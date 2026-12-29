@@ -1,6 +1,7 @@
 # insanely-fast-ci
 
-Runs a full vitest suite on one warm machine with one compile. It supports Cloudflare Workers (D1, R2) and plain vitest projects (Node,
+Runs a full vitest suite on one warm machine with one compile. It supports Cloudflare Workers (D1, R2, KV,
+queues, Durable Objects, the cache) and plain vitest projects (Node,
 jsdom, React), with vitest 3, 4 and 5. A normal run executes every test and reuses no result. The project has no packages of its own.
 
 ## How it is fast
@@ -91,6 +92,8 @@ Tests of a Worker run in Node, not in `workerd`. Keep the real vitest run as the
 - A constraint that is deferred to the end of a transaction is not checked at the end of a batch.
 - A file with no result after 120 s fails (endless loop).
 - Real network calls are blocked in Workers projects.
+- KV, queues, Durable Objects and the cache gave the same answer as the real runtime (workerd 1.20250906.0) to all 221 recorded questions in
+  `testkit/workerd`. Not simulated: WebSockets, `fetchMock`, a class in another Worker, and the position in the text of an SQL error.
 - Time zone data is Node's. A test that needs the real runtime goes into `workerdOnly` in `ffci.json` with a reason. It is reported as
   deferred, never as passed.
 
@@ -129,7 +132,7 @@ hono ran with its main settings in one project, because this tool does not suppo
 `FFCI_ESBUILD`, the folder of an esbuild package.
 
 Of Cloudflare's own examples, `d1` runs here alone. `basics-unit-integration-self` and `request-mocking` pass with the check in vitest. The
-examples with KV, Durable Objects, queues, WebAssembly, `define` or `globalSetup` stop with an error.
+examples with service bindings, workflows, WebAssembly, `define` or `globalSetup` stop with an error.
 
 ## Tests
 
