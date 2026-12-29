@@ -2,6 +2,8 @@ import * as os from "node:os";
 import * as path from "node:path";
 
 import { runWithVitest, type VitestCommand } from "./confirm.ts";
+import { CoverageCollector } from "./coverage/collector.ts";
+import { findMissedLimits, writeReports } from "./coverage/report.ts";
 import { describeError, ProjectError } from "./errors.ts";
 import { NO_PLAN, orderByDuration, readPlan, writePlan } from "./plan.ts";
 import { bundle } from "./project/bundle.ts";
@@ -38,6 +40,8 @@ export interface RunOptions {
   readonly retry?: number;
   /** Runs only one part of the files. */
   readonly shard?: Shard;
+  /** Makes the coverage reports of the vitest config and checks its limits. */
+  readonly coverage?: boolean;
 }
 
 export interface RunReport {
@@ -55,6 +59,8 @@ export interface RunReport {
   readonly selectionProblem: string | null;
   /** With `changed`: why each file ran. */
   readonly reasons: ReadonlyMap<string, string>;
+  /** The limits of the coverage that the run did not reach. */
+  readonly missedLimits: readonly string[];
   readonly buildMs: number;
   readonly totalMs: number;
 }
@@ -71,7 +77,14 @@ export async function runTests(options: RunOptions): Promise<RunReport> {
   const startedAt = performance.now();
   const { root, configFile, cache = cacheDirectory(root), shard } = options;
   const esbuild = loadEsbuild(root);
-  const projects = await loadProjects(root, esbuild, configFile);
+  const { projects, coverage: coverageConfig } = await loadProjects(root, esbuild, configFile);
+  if (options.coverage && (options.changed || shard || options.filter?.length)) {
+    throw new ProjectError("--coverage needs a run of all files on one machine");
+  }
+  const configs = projects.map(({ config }) => config);
+  const collector = options.coverage
+    ? await CoverageCollector.create(root, esbuild, coverageConfig, configs)
+    : null;
   const running: Promise<RunReport>[] = [];
   for (const [index, project] of projects.entries()) {
     const label = ({ file }: { readonly file: string }) => ({
@@ -86,7 +99,7 @@ export async function runTests(options: RunOptions): Promise<RunReport> {
     };
     const ownWork = Promise.withResolvers<void>();
     const start = (chosen: Project) =>
-      runProject(chosen, esbuild, projectOptions, ownWork.resolve).then((report) => ({
+      runProject(chosen, esbuild, projectOptions, collector, ownWork.resolve).then((report) => ({
         ...report,
         files: report.files.map((result) => ({ ...result, ...label(result) })),
         allFiles: report.allFiles.map((file) => labelOf(label({ file }))),
@@ -115,8 +128,16 @@ export async function runTests(options: RunOptions): Promise<RunReport> {
     const unknown = readSettings(root).workerdOnly.find(({ file }) => !ran.has(file));
     if (unknown) throw new ProjectError(`ffci.json: no such test file: ${unknown.file}`);
   }
+  let missedLimits: readonly string[] = [];
+  if (collector && (merged.ok || collector.options.reportOnFailure)) {
+    await collector.addUntested();
+    await writeReports(root, collector);
+    missedLimits = findMissedLimits(root, collector);
+  }
   return {
     ...merged,
+    ok: merged.ok && missedLimits.length === 0,
+    missedLimits,
     shard: shard ?? null,
     allFiles,
     totalMs: performance.now() - startedAt,
@@ -128,6 +149,7 @@ async function runProject(
   { name: projectName, root, config: loaded, problem }: Project,
   esbuild: Esbuild,
   options: RunOptions & { readonly cache: string },
+  collector: CoverageCollector | null,
   /** Called when only checks in vitest are left. */
   onOwnWorkDone: () => void,
 ): Promise<RunReport> {
@@ -148,6 +170,7 @@ async function runProject(
     root: options.root,
     project: projectName,
     projectRoot: root,
+    coverage: collector?.map,
     ...(configFile !== undefined && { configFile }),
   };
   if (problem !== null && !confirm) throw new ProjectError(`${projectName}: ${problem}`);
@@ -157,7 +180,8 @@ async function runProject(
   const vitestNames = files.filter(isForVitest).map(({ name }) => name);
   // Vitest works on these files while this tool compiles and runs the others.
   const delegated = runWithVitest(vitest, vitestNames);
-  const compiling = bundle(root, config, esbuild, own);
+  const bundleOptions = collector ? { sourceMap: true, keepUnusedCode: true } : {};
+  const compiling = bundle(root, config, esbuild, own, bundleOptions);
   const { selection, selectionProblem } = changed
     ? await select(root, cache, config, await compiling, own)
     : NO_SELECTION;
@@ -173,16 +197,17 @@ async function runProject(
   await warming;
   const buildMs = performance.now() - startedAt;
 
-  const { results, usedPaths, traces } = await pool.run(
-    root,
-    config,
-    code,
-    states,
-    orderByDuration(chosen, plan),
-    fileTimeoutMs,
-    selection !== null,
-  );
+  const {
+    results,
+    usedPaths,
+    traces,
+    counts: blockCounts,
+  } = await pool.run(root, config, code, states, orderByDuration(chosen, plan), fileTimeoutMs, {
+    trace: selection !== null,
+    coverage: collector !== null,
+  });
   pool[Symbol.dispose]();
+  await collector?.addBundle(root, await compiling, blockCounts);
   onOwnWorkDone();
   // The settings name a file from the root of the run, and a project from its own root.
   const deferrals = workerdOnly.flatMap((deferral) => {
@@ -201,7 +226,10 @@ async function runProject(
   let reported: readonly FileResult[] = results;
   if (!reported.every(isExpected)) {
     // The source map costs time, so it is made only when there is a failure to locate.
-    const { sourceMap } = await bundle(root, config, esbuild, own, { sourceMap: true });
+    const { sourceMap } = await bundle(root, config, esbuild, own, {
+      ...bundleOptions,
+      sourceMap: true,
+    });
     if (sourceMap) reported = locateFailures(reported, createLocator(root, sourceMap));
   }
   const complete = [
@@ -236,6 +264,7 @@ async function runProject(
     vitestProjects: problem === null ? [] : [`${projectName}: ${problem}`],
     selectionProblem,
     reasons: selection?.reasons ?? new Map(),
+    missedLimits: [],
     buildMs,
     totalMs: performance.now() - startedAt,
   };
@@ -251,6 +280,7 @@ const EMPTY_REPORT: RunReport = {
   vitestProjects: [],
   selectionProblem: null,
   reasons: new Map(),
+  missedLimits: [],
   buildMs: 0,
   totalMs: 0,
 };
@@ -269,6 +299,7 @@ export function mergeReports(reports: readonly RunReport[]): RunReport {
     selectionProblem:
       reports.map((report) => report.selectionProblem).find((problem) => problem !== null) ?? null,
     reasons: new Map(reports.flatMap((report) => [...report.reasons])),
+    missedLimits: reports.flatMap((report) => report.missedLimits),
     buildMs: reports.reduce((sum, { buildMs }) => sum + buildMs, 0),
     totalMs: Math.max(0, ...reports.map(({ totalMs }) => totalMs)),
   };

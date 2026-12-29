@@ -39,11 +39,15 @@ async function load({
   config,
   states,
   trace,
+  coverage,
 }: Exchanges["load"]["request"]) {
   if (!libraries) throw new Error("load before prepare");
   for (const state of states) adoptState(history, directory, state);
   const code = fs.readFileSync(script, "utf8");
-  runner = new TestFileRunner(root, config, await libraries, history, code, trace);
+  runner = new TestFileRunner(root, config, await libraries, history, code, {
+    trace,
+    coverage,
+  });
   return null;
 }
 
@@ -69,7 +73,7 @@ async function answer(request: Request): Promise<Reply> {
     case "run":
       return { reply: await run(request.payload) };
     case "finish":
-      return { reply: history.usedPaths() };
+      return { reply: { usedPaths: history.usedPaths(), counts: runner?.takeCounts() ?? null } };
   }
 }
 

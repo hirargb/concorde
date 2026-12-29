@@ -30,6 +30,7 @@ await runCommand(async () => {
       why: { type: "boolean", default: false },
       retry: { type: "string" },
       shard: { type: "string" },
+      coverage: { type: "boolean", default: false },
     },
   });
   const root = path.resolve(values.root);
@@ -41,6 +42,7 @@ await runCommand(async () => {
     root,
     confirm: !values["no-confirm"],
     changed: values.changed,
+    coverage: values.coverage,
     ...(values.retry !== undefined && { retry: Number(values.retry) }),
     ...(values.shard !== undefined && { shard: parseShard(values.shard) }),
     filter: positionals,

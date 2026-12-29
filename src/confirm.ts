@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
+import type { CoverageMap } from "./coverage/libraries.ts";
 import type { VitestReport } from "./compareReports.ts";
 import { requireFromVitest } from "./projectRequire.ts";
 import type { FileResult, TestStatus } from "./results.ts";
@@ -15,11 +16,13 @@ export interface VitestCommand {
   readonly project: string | null;
   /** The file names are relative to this folder. */
   readonly projectRoot: string;
+  /** Gets the coverage of the files that vitest runs. */
+  readonly coverage?: CoverageMap | undefined;
 }
 
 /** Vitest itself, for the files that this tool cannot run or that failed. */
 export async function runWithVitest(
-  { root, configFile, project, projectRoot }: VitestCommand,
+  { root, configFile, project, projectRoot, coverage }: VitestCommand,
   files: readonly string[],
 ): Promise<readonly FileResult[]> {
   if (files.length === 0) return [];
@@ -34,12 +37,16 @@ export async function runWithVitest(
       ...(configFile === undefined ? [] : ["--config", configFile]),
       "--reporter=json",
       `--outputFile=${output}`,
-      "--coverage.enabled=false",
+      ...(coverage ? coverageOptions(directory) : ["--coverage.enabled=false"]),
       ...(project === null ? [] : ["--project", project]),
       ...files.map((file) => path.relative(root, path.join(projectRoot, file))),
     ];
     await runNode(root, command);
     if (!fs.existsSync(output)) return [];
+    const covered = path.join(directory, "coverage-final.json");
+    if (coverage && fs.existsSync(covered)) {
+      coverage.merge(JSON.parse(fs.readFileSync(covered, "utf8")));
+    }
     const report: VitestReport = JSON.parse(fs.readFileSync(output, "utf8"));
     return report.testResults.map((result) => toFileResult(fs.realpathSync(projectRoot), result));
   } finally {
@@ -47,6 +54,15 @@ export async function runWithVitest(
     clean();
   }
 }
+
+/** Vitest deletes the folder of its reports first, so it must never be the one of the project. */
+const coverageOptions = (directory: string) => [
+  "--coverage.enabled=true",
+  "--coverage.reporter=json",
+  "--coverage.reportOnFailure=true",
+  "--coverage.clean=false",
+  `--coverage.reportsDirectory=${directory}`,
+];
 
 function runNode(root: string, command: readonly string[]): Promise<void> {
   const child = spawn(process.execPath, command, { cwd: root, stdio: "ignore" });

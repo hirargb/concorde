@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
+import type { BlockCoverage } from "../coverage/blockCounts.ts";
 import type { UsedPath } from "../d1/history.ts";
 import type { PreparedState } from "../d1/preparedState.ts";
 import type { ProjectConfig } from "../project/config.ts";
@@ -57,6 +58,8 @@ export interface PoolRun {
   readonly usedPaths: UsedPath[];
   /** By test file. Empty when nothing was followed. */
   readonly traces: Map<string, Trace>;
+  /** From each process. Empty when nothing was counted. */
+  readonly counts: BlockCoverage[];
 }
 
 /**
@@ -103,16 +106,17 @@ export class WorkerPool implements Disposable {
     states: readonly PreparedState[],
     files: readonly TestFile[],
     fileTimeoutMs: number,
-    trace = false,
+    { trace, coverage }: { readonly trace: boolean; readonly coverage: boolean },
   ): Promise<PoolRun> {
-    if (files.length === 0) return { results: [], usedPaths: [], traces: new Map() };
+    if (files.length === 0) return { results: [], usedPaths: [], traces: new Map(), counts: [] };
     const script = path.join(this.#directory, "bundle.js");
     fs.writeFileSync(script, code);
     const queue = [...files];
-    const run: PoolRun = { results: [], usedPaths: [], traces: new Map() };
+    const run: PoolRun = { results: [], usedPaths: [], traces: new Map(), counts: [] };
 
     const drainQueue = async (worker: WorkerProcess) => {
-      await worker.ask("load", { root, directory: this.#directory, script, config, states, trace });
+      const directory = this.#directory;
+      await worker.ask("load", { root, directory, script, config, states, trace, coverage });
       for (let file = queue.shift(); file !== undefined; file = queue.shift()) {
         try {
           const { result, trace } = await worker.ask("run", file, fileTimeoutMs);
@@ -123,7 +127,9 @@ export class WorkerPool implements Disposable {
           return;
         }
       }
-      run.usedPaths.push(...(await worker.ask("finish", null)));
+      const { usedPaths, counts } = await worker.ask("finish", null);
+      run.usedPaths.push(...usedPaths);
+      if (counts) run.counts.push(counts);
     };
     // A worker that stops leaves its files in the queue for the others.
     await Promise.allSettled(this.#workers.map(drainQueue));

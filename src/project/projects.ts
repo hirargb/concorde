@@ -23,6 +23,12 @@ export interface Project {
   readonly problem: string | null;
 }
 
+export interface Projects {
+  readonly projects: readonly Project[];
+  /** The option `test.coverage`, which only the main config can have. */
+  readonly coverage: Readonly<Record<string, unknown>>;
+}
+
 /** An entry of `test.projects`: a pattern for folders or config files, or a config. */
 type Entry =
   | string
@@ -53,18 +59,18 @@ export async function loadProjects(
   root: string,
   esbuild: Esbuild,
   configFile?: string,
-): Promise<Project[]> {
+): Promise<Projects> {
   const require = requireFromVitest(root);
   const { version } = require("vitest/package.json");
   const defaultExclude = defaultExcludeOf(version);
   const read = (file: string) => readVitestConfig(file, esbuild, defaultExclude);
   const main = await read(findConfigFile(root, configFile));
   const entries = main.test?.["projects"];
+  const coverage = Object(main.test?.["coverage"] ?? {});
   if (entries === undefined) {
     await rejectUnsupported(main);
-    return [
-      { name: null, root, config: toProjectConfig(root, main, defaultExclude), problem: null },
-    ];
+    const config = toProjectConfig(root, main, defaultExclude);
+    return { projects: [{ name: null, root, config, problem: null }], coverage };
   }
   if (!Array.isArray(entries)) throw new ProjectError("test.projects is not a list");
 
@@ -128,7 +134,7 @@ export async function loadProjects(
   const repeated = names.find((name, index) => names.indexOf(name) !== index);
   if (repeated !== undefined) throw new ProjectError(`two projects have the name ${repeated}`);
   if (projects.length === 0) throw new ProjectError("test.projects matches nothing");
-  return projects;
+  return { projects, coverage };
 }
 
 /** The config files that a pattern stands for. A folder without a config is a project too. */
