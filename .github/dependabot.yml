@@ -1,0 +1,15 @@
+# The project has no packages. GitHub's own actions in the workflows are the only thing to update.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    # A bad release is usually found in its first days.
+    cooldown:
+      default-days: 14
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: ci
