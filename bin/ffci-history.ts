@@ -66,7 +66,5 @@ await runCommand(async () => {
   }
   console.log("\nSlowest test files:");
   printSlowestFiles(entries);
-  const total = entries.reduce((sum, { durationMs }) => sum + durationMs, 0);
-  console.log(`\n${entries.length} runs since ${entries[0]?.at.slice(0, 10)}, ${seconds(total)}s`);
   return true;
 });

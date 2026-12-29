@@ -90,3 +90,22 @@ test("a cancelled job leaves no process and no temporary folder", needsLibraries
   const isClean = () => survivors().length === 0 && fs.readdirSync(temporary).length === 0;
   assert.ok(await waitUntil(isClean), `left: ${survivors()} ${fs.readdirSync(temporary)}`);
 });
+
+test("ffci-history shows the runs, the flaky tests and the output of the steps", (t) => {
+  const root = createTempDirectory(t);
+  const history = (...args: string[]) =>
+    spawnSync(process.execPath, [command("ffci-history.ts"), ...args, root], { encoding: "utf8" });
+  assert.match(history().stdout, /no runs yet/);
+
+  const step = { name: "types", run: "echo 'error: wrong type'; false" };
+  fs.writeFileSync(path.join(root, "ffci.json"), JSON.stringify({ steps: [step] }));
+  spawnSync(process.execPath, [command("ffci.ts"), root]);
+  assert.match(history().stdout, /FAIL .*types [\d.]+s\n\nNo flaky tests found/);
+
+  const found = history("--grep", "WRONG type");
+  assert.deepEqual(
+    [found.status, found.stdout.split(": ").slice(1).join(": ")],
+    [0, "error: wrong type\n"],
+  );
+  assert.equal(history("--grep", "not there").status, 1);
+});
