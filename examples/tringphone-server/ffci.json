@@ -4,11 +4,11 @@
   ],
   "steps": [
     { "name": "tests", "tests": true },
-    { "name": "typecheck", "run": "node node_modules/typescript/bin/tsc --noEmit -p . --incremental --tsBuildInfoFile \"$FFCI_CACHE/server.tsbuildinfo\"" },
+    { "name": "typecheck", "paths": ["src/**", "*.json", "*.jsonc", "yarn.lock", "worker-configuration.d.ts"], "run": "node node_modules/typescript/bin/tsc --noEmit -p . --incremental --tsBuildInfoFile \"$FFCI_CACHE/server.tsbuildinfo\"" },
     { "name": "supply-chain rules", "run": "node tools/ci/check.mjs && node --test tools/ci/" },
     { "name": "auto-reply runner tests", "run": "node --test scripts/support-autoreply.node-test.mjs" },
-    { "name": "bundle main worker", "run": "node node_modules/wrangler/bin/wrangler.js deploy --dry-run --outdir \"$FFCI_CACHE/bundle-main\"" },
-    { "name": "bundle support worker", "run": "node node_modules/wrangler/bin/wrangler.js deploy --dry-run --outdir \"$FFCI_CACHE/bundle-support\" -c wrangler.support.jsonc" }
+    { "name": "bundle main worker", "paths": ["src/**", "*.json", "*.jsonc", "yarn.lock"], "run": "node node_modules/wrangler/bin/wrangler.js deploy --dry-run --outdir \"$FFCI_CACHE/bundle-main\"" },
+    { "name": "bundle support worker", "paths": ["src/**", "*.json", "*.jsonc", "yarn.lock"], "run": "node node_modules/wrangler/bin/wrangler.js deploy --dry-run --outdir \"$FFCI_CACHE/bundle-support\" -c wrangler.support.jsonc" }
   ],
   "workerdOnly": [
     {

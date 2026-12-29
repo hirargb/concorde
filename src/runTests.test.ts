@@ -149,6 +149,33 @@ test("hooks and cleanups run in the order of vitest", needsLibraries, async (t) 
   assert.ok(file?.tests[1]?.detail?.includes(`Error: ${order}\n`), file?.tests[1]?.detail ?? "");
 });
 
+test("a test runs again after a failure only when that is allowed", needsLibraries, async (t) => {
+  const failsTwice = (name: string, options: string) =>
+    `let ${name} = 0; it("${name}", ${options} async () => {
+      await env.DB.prepare("CREATE TABLE t (x)").run();
+      if (++${name} < 3) throw new Error("not yet");
+    });`;
+  const root = createProject(t, {
+    own: failsTwice("two", "{ retry: 2 },") + failsTwice("one", "{ retry: 1 },"),
+    suite: `describe("suite", { retry: 2 }, () => { ${failsTwice("inherits", "")} });`,
+    none: failsTwice("none", ""),
+  });
+  const retriesOf = ({ files }: RunReport) =>
+    Object.fromEntries(
+      files.flatMap(({ tests }) =>
+        tests.map(({ name, status, retries = 0 }) => [name, `${status} ${retries}`]),
+      ),
+    );
+  assert.deepEqual(retriesOf(await run(root)), {
+    two: "passed 2",
+    one: "failed 1",
+    "suite inherits": "passed 2",
+    none: "failed 0",
+  });
+  // The option of the run is for the tests that do not have their own.
+  assert.equal(retriesOf(await run(root, { retry: 2 }))["none"], "passed 2");
+});
+
 describe("faults that must turn the run red", needsLibraries, () => {
   test("a failure in a test, a hook or the background", async (t) => {
     const root = createProject(t, {

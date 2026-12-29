@@ -104,6 +104,27 @@ exports[\`wrong stored 1\`] = \`
       it("is not the old one", async () => expect((await import("../src/counter")).next()).toBe(9));
     });
   `,
+  "test/retry.test.ts": `
+    import { afterEach, beforeEach, describe, expect, it } from "vitest";
+    const seen: string[] = [];
+    let tries = 0;
+    beforeEach(() => { seen.push("b"); return () => { seen.push("c"); }; });
+    afterEach(() => { seen.push("a"); });
+    it("passes the third time", { retry: 2 }, ({ onTestFailed, onTestFinished }) => {
+      onTestFailed(() => { seen.push("x"); });
+      onTestFinished(() => { seen.push("f"); });
+      if (++tries < 3) throw new Error("not yet");
+    });
+    it("ran the hooks for each try", () => {
+      expect(seen.join("")).toBe("bacfxbacfxbacfb");
+    });
+    describe("a suite gives its options", { retry: 1, timeout: 60 }, () => {
+      let runs = 0;
+      it("retry", () => { if (++runs < 2) throw new Error("not yet"); });
+      it("timeout", () => new Promise((resolve) => setTimeout(resolve, 400)));
+      it("its own timeout", () => new Promise((resolve) => setTimeout(resolve, 100)), 900);
+    });
+  `,
   "test/actual.test.ts": `
     import { expect, it, vi } from "vitest";
     import { next } from "../src/counter";

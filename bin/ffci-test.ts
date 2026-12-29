@@ -4,6 +4,15 @@ import * as path from "node:path";
 import { parseArgs } from "node:util";
 
 import { runCommand, seconds } from "../src/command.ts";
+import { cacheDirectory } from "../src/project/settings.ts";
+import { readCodeVersion } from "../src/reporting/git.ts";
+import {
+  addToSummary,
+  formatAnnotations,
+  formatSummary,
+  toAnnotations,
+} from "../src/reporting/github.ts";
+import { addToHistory, toHistoryEntry } from "../src/reporting/history.ts";
 import type { FileResult } from "../src/results.ts";
 import { runTests } from "../src/runTests.ts";
 
@@ -35,16 +44,19 @@ await runCommand(async () => {
       "no-confirm": { type: "boolean", default: false },
       changed: { type: "boolean", default: false },
       why: { type: "boolean", default: false },
+      retry: { type: "string" },
     },
   });
   const root = path.resolve(values.root);
   const json = values.json && path.resolve(values.json);
   // A config may read files relative to the project, as vitest allows.
   process.chdir(root);
+  const version = readCodeVersion(root);
   const report = await runTests({
     root,
     confirm: !values["no-confirm"],
     changed: values.changed,
+    ...(values.retry !== undefined && { retry: Number(values.retry) }),
     filter: positionals,
     ...(values.config !== undefined && { configFile: values.config }),
     ...(values.workers !== undefined && { workers: Number(values.workers) }),
@@ -67,6 +79,18 @@ await runCommand(async () => {
   if (reused > 0) {
     console.log(`${reused} files did not run: they passed before, and no change affects them.`);
   }
+  for (const { file, tests } of report.files) {
+    for (const { name, status, retries = 0 } of tests) {
+      if (status === "passed" && retries > 0) {
+        console.log(`FLAKY passed after ${retries} more tries: ${file} > ${name}`);
+      }
+    }
+  }
+  if (process.env["GITHUB_ACTIONS"]) {
+    for (const line of formatAnnotations(toAnnotations(report))) console.log(line);
+    addToSummary(formatSummary(report));
+  }
+  addToHistory(cacheDirectory(root), toHistoryEntry(report, await version));
   const { passed, failed, skipped, deferred } = report.counts;
   console.log(
     `${report.ok ? "PASS" : "FAIL"} ${report.files.length} files, ${passed} passed, ` +

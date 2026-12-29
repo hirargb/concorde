@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import type { Readable } from "node:stream";
 
 import { ProjectError } from "./errors.ts";
 import {
@@ -11,14 +12,23 @@ import {
   type SetupStep,
   type Step,
 } from "./project/settings.ts";
+import { listFiles } from "./reporting/git.ts";
 
 const TEST_COMMAND = path.join(import.meta.dirname, "../bin/ffci-test.ts");
+/** Prints the CPU time of a command after it, on a channel of its own, and keeps its exit code. */
+const CPU_CHANNEL = 3;
+const WITH_CPU_TIME = `trap 'times >&${CPU_CHANNEL}' EXIT\n`;
+const MINUTES_AND_SECONDS = /(\d+)m([\d.]+)s/g;
+/** The last passes of a step, so that a change of the branch does not lose them all. */
+const PASSES_PER_STEP = 20;
 
 export interface StepResult {
   readonly name: string;
   readonly status: "passed" | "failed" | "unchanged";
   readonly durationMs: number;
   readonly output: string;
+  /** The processor time of the step and all that it started. Null when it is not known. */
+  readonly cpuMs: number | null;
 }
 
 export interface PipelineReport {
@@ -27,8 +37,19 @@ export interface PipelineReport {
   readonly durationMs: number;
 }
 
+export interface PipelineOptions {
+  readonly signal?: AbortSignal;
+  /** More arguments for the step that runs the tests. */
+  readonly testArguments?: readonly string[];
+  /** Runs also the steps that passed before on the same files. */
+  readonly all?: boolean;
+}
+
 /** Runs the setup steps in order, and then all other steps of ffci.json at the same time. */
-export async function runPipeline(root: string, signal?: AbortSignal): Promise<PipelineReport> {
+export async function runPipeline(
+  root: string,
+  options: PipelineOptions = {},
+): Promise<PipelineReport> {
   const startedAt = performance.now();
   const { before, steps } = readSettings(root);
   if (steps.length === 0) throw new ProjectError(`no steps in ${settingsFile(root)}`);
@@ -41,51 +62,78 @@ export async function runPipeline(root: string, signal?: AbortSignal): Promise<P
     durationMs: performance.now() - startedAt,
   });
   for (const step of before) {
-    results.push(await runSetupStep(root, step, signal));
+    results.push(await runWhenChanged(root, step, stampOf(root, step, step.when), options, 1));
     if (!report().ok) return report();
   }
-  results.push(...(await Promise.all(steps.map((step) => runStep(root, step, signal)))));
+  const files = steps.some(({ paths }) => paths) ? await listFiles(root) : null;
+  const running = steps.map((step) => {
+    // Without git, it is not known which files belong to the project.
+    if (options.all || !step.paths || !files) return runStep(root, step, options);
+    const stamp = stampOf(root, step, selectFiles(files, step));
+    return runWhenChanged(root, step, stamp, options, PASSES_PER_STEP);
+  });
+  results.push(...(await Promise.all(running)));
   return report();
 }
 
-async function runSetupStep(
-  root: string,
-  step: SetupStep,
-  signal: AbortSignal | undefined,
-): Promise<StepResult> {
-  const stampFile = path.join(cacheDirectory(root), `${step.name}.stamp`);
-  const stamp = stampOf(root, step);
-  if (fs.existsSync(stampFile) && fs.readFileSync(stampFile, "utf8") === stamp) {
-    return { name: step.name, status: "unchanged", durationMs: 0, output: "" };
+/** A pattern that matches nothing is probably a mistake, and it would skip the step for ever. */
+function selectFiles(files: readonly string[], { name, paths = [] }: Step): string[] {
+  const selected = new Set<string>();
+  for (const pattern of paths) {
+    const matching = files.filter((file) => path.matchesGlob(file, pattern));
+    if (matching.length === 0) throw new ProjectError(`step "${name}": no file for ${pattern}`);
+    for (const file of matching) selected.add(file);
   }
-  const result = await runStep(root, step, signal);
+  return [...selected].sort();
+}
+
+async function runWhenChanged(
+  root: string,
+  step: SetupStep | Step,
+  stamp: string,
+  options: PipelineOptions,
+  passesToKeep: number,
+): Promise<StepResult> {
+  const stampFile = path.join(cacheDirectory(root), `${step.name.replaceAll("/", "-")}.stamp`);
+  const passes = fs.existsSync(stampFile) ? fs.readFileSync(stampFile, "utf8").split("\n") : [];
+  if (passes.includes(stamp)) {
+    return { name: step.name, status: "unchanged", durationMs: 0, output: "", cpuMs: 0 };
+  }
+  const result = await runStep(root, step, options);
   if (result.status === "passed") {
     // The step may have replaced node_modules, and the cache is inside it.
     fs.mkdirSync(cacheDirectory(root), { recursive: true });
-    fs.writeFileSync(stampFile, stamp);
+    fs.writeFileSync(stampFile, [stamp, ...passes].slice(0, passesToKeep).join("\n"));
   }
   return result;
 }
 
-function stampOf(root: string, { run, when }: SetupStep): string {
-  const hash = createHash("sha256").update(run);
-  for (const name of when) {
+function stampOf(root: string, step: SetupStep | Step, files: readonly string[]): string {
+  const command = "run" in step ? step.run : "tests";
+  const hash = createHash("sha256").update(JSON.stringify([command, process.version]));
+  for (const name of files) {
     const file = path.join(root, name);
     hash.update(`\0${name}\0`).update(fs.existsSync(file) ? fs.readFileSync(file) : "absent");
   }
   return hash.digest("hex");
 }
 
-function runStep(root: string, step: Step, signal: AbortSignal | undefined): Promise<StepResult> {
+function runStep(
+  root: string,
+  step: SetupStep | Step,
+  { signal, testArguments = [] }: PipelineOptions,
+): Promise<StepResult> {
   const startedAt = performance.now();
-  const [command, args] =
+  const testCommand = [process.execPath, "--no-warnings", TEST_COMMAND, "--root", root];
+  const args =
     "run" in step
-      ? ["/bin/sh", ["-c", step.run]]
-      : [process.execPath, ["--no-warnings", TEST_COMMAND, "--root", root]];
+      ? [`${WITH_CPU_TIME}${step.run}`]
+      : [`${WITH_CPU_TIME}"$@"`, "sh", ...testCommand, ...testArguments];
   // The step leads its own process group, so a cancelled job also stops what the step started.
-  const child = spawn(command, args, {
+  const child = spawn("/bin/sh", ["-c", ...args], {
     cwd: root,
     detached: true,
+    stdio: ["ignore", "pipe", "pipe", "pipe"],
     env: { ...process.env, CI: "1", FFCI_CACHE: cacheDirectory(root) },
   });
   const stop = () => {
@@ -94,20 +142,36 @@ function runStep(root: string, step: Step, signal: AbortSignal | undefined): Pro
   signal?.addEventListener("abort", stop);
 
   let output = "";
+  let times = "";
   const collect = (text: string) => {
     output += text;
   };
-  child.stdout.setEncoding("utf8").on("data", collect);
-  child.stderr.setEncoding("utf8").on("data", collect);
+  const listen = (channel: number, onText: (text: string) => void) =>
+    (child.stdio[channel] as Readable).setEncoding("utf8").on("data", onText);
+  listen(1, collect);
+  listen(2, collect);
+  listen(CPU_CHANNEL, (text) => {
+    times += text;
+  });
   return new Promise((resolve) => {
     const finish = (status: "passed" | "failed", note = "") => {
       signal?.removeEventListener("abort", stop);
       const durationMs = performance.now() - startedAt;
-      resolve({ name: step.name, status, durationMs, output: output + note });
+      const cpuMs = readCpuTime(times);
+      resolve({ name: step.name, status, durationMs, output: output + note, cpuMs });
     };
     child.on("error", (error) => finish("failed", String(error)));
     child.on("close", (code, killedBy) =>
       finish(code === 0 ? "passed" : "failed", killedBy ? `\nstopped by ${killedBy}` : ""),
     );
   });
+}
+
+/** Adds what `times` prints: the user and the system time of the shell, and of its children. */
+function readCpuTime(times: string): number | null {
+  const values = [...times.matchAll(MINUTES_AND_SECONDS)];
+  if (values.length === 0) return null;
+  return values.reduce((sum, [, minutes, rest]) => {
+    return sum + (Number(minutes) * 60 + Number(rest)) * 1_000;
+  }, 0);
 }

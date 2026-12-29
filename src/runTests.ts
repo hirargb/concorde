@@ -26,6 +26,8 @@ export interface RunOptions {
   readonly fileTimeoutMs?: number;
   /** Leaves out the files that passed before and that no change since then affects. */
   readonly changed?: boolean;
+  /** How often a failed test runs again, instead of the number in the vitest config. */
+  readonly retry?: number;
 }
 
 export interface RunReport {
@@ -59,11 +61,13 @@ export async function runTests({
   confirm = true,
   fileTimeoutMs = 120_000,
   changed = false,
+  retry,
 }: RunOptions): Promise<RunReport> {
   const startedAt = performance.now();
   const plan = readPlan(cache);
   const esbuild = loadEsbuild(root);
-  const config = await loadConfig(root, esbuild, configFile);
+  const loaded = await loadConfig(root, esbuild, configFile);
+  const config = retry === undefined ? loaded : { ...loaded, retry };
   const { workerdOnly } = readSettings(root);
   const files = findTestFiles(root, config).filter(
     ({ name }) => filter.length === 0 || filter.some((text) => name.includes(text)),

@@ -6,6 +6,8 @@ export interface TestResult {
   readonly durationMs: number;
   /** Why the test failed, or why it is deferred. */
   readonly detail: string | null;
+  /** How often it failed before it passed or before the last failure. */
+  readonly retries?: number;
 }
 
 export interface FileResult {
