@@ -77,8 +77,8 @@ lockfiles, coverage off. Median of three alternating rounds, in seconds, with th
 
 | | tests | vitest | vitest `--no-isolate` | this tool |
 |---|---|---|---|---|
-| hono | 5889 | 9.10 | 5.19, a test fails | 5.24 |
-| jotai | 434 | 10.67 | 2.95, a test fails | 3.16 |
+| hono | 5889 | 9.10 | 5.19, 78 tests fail | 5.24 |
+| jotai | 434 | 10.67 | 2.95, 108 tests fail | 3.16 |
 | zustand | 298 | 2.78 | 1.76 | 1.92 |
 | redux | 82 | 1.04 | 0.97 | 0.62 |
 
