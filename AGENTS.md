@@ -1,6 +1,7 @@
 # Concorde
 
-Concorde runs an existing vitest suite in warm Node processes, with one compile, and simulates the Cloudflare Workers runtime in memory.
+Concorde runs the vitest suite a project already has, much faster. It compiles once, keeps its processes warm and simulates
+Cloudflare Workers in memory. [How it works](docs/internals/01_architecture.md) has the ideas.
 
 ## What we never give up
 
@@ -55,7 +56,9 @@ type check. Read [Testing](docs/internals/02_testing.md) before you add or remov
 
 ## Documentation
 
-- `docs/user/` helps people do a task. `docs/internals/` has decisions and traps that the code cannot show. `docs/operations/` has
-  setup and measurement.
+- Write for someone who wants to get one thing done. Name the task in the heading, show the command first, then say what to look for.
+- Use short sentences, plain words and "you". Show real output, never invented output. Run each command before you document it.
+- `docs/user/` is for people who use Concorde. `docs/internals/` has decisions and traps that the code cannot show.
+  `docs/operations/` has setup and measurement.
 - Do not list files, fields or functions that the code already names. Rewrite a page when a decision changes, and do not append to it.
 - A number in the docs comes from a measurement that `docs/operations/01_benchmarks.md` describes.

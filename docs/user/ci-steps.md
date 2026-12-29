@@ -1,12 +1,10 @@
-# Run all of CI with one command
+# Run all of CI at once
 
-Describe your steps in `ffci.json`, in the root of the project:
+Tests are rarely the only step. List all of them in `ffci.json`, next to your
+`package.json`:
 
 ```json
 {
-  "before": [
-    { "name": "install", "when": ["yarn.lock"], "run": "yarn install --immutable" }
-  ],
   "steps": [
     { "name": "tests", "tests": true },
     { "name": "types", "paths": ["src/**", "*.json"], "run": "yarn tsc --noEmit" },
@@ -15,40 +13,76 @@ Describe your steps in `ffci.json`, in the root of the project:
 }
 ```
 
-```sh
-node --no-warnings concorde/apps/cli/src/ffci.ts .
-```
-
-The steps in `before` run first, one after the other, and only when a file in `when` changed. All other steps run at the same time.
-
-| Option | What it does |
-| --- | --- |
-| `--changed` | Runs [only the tests that a change affects](./changed-tests.md) |
-| `--all` | Also runs the steps that passed before on the same files |
-| `--hold 30` | After a failure, keeps the job for 30 minutes so that you can look at it over SSH |
-
-## Steps that did not change
-
-A step with `paths` does not run when it passed before on the same files. The patterns must name every file the step reads. If you
-forget one, the step can report an old result. A pattern that matches no file is an error. Outside a git repository, every step runs.
-
-## Flaky tests, history and logs
+Then run them:
 
 ```sh
-node --no-warnings concorde/apps/cli/src/ffci-history.ts .
-node --no-warnings concorde/apps/cli/src/ffci-history.ts --grep "timed out" .
+ffci.ts
 ```
 
-The first command shows the last runs, the slowest files and the flaky tests. A test is flaky when it passed only after another try,
-or when it passed and failed on the same code. The second one searches the output of the last 100 runs.
+They all start together, so CI takes as long as the slowest step. Run it a second
+time and you'll see something like this:
 
-The history stays in `node_modules/.cache/ffci`, on this machine.
+```
+ok          0.51s  tests  (0.92s of processor time)
+unchanged   0.00s  types
+PASS in 0.54s
+```
 
-## GitHub and Slack
+## Skip steps that can't have changed
 
-In a GitHub job, each failed test and each TypeScript error appears at its line in the pull request.
+`types` was skipped because it has `paths`, it passed before, and none of those
+files changed since.
 
-Set `FFCI_SLACK_WEBHOOK` to get a message for a failure, and for the first pass after it on the same branch.
+**List every file the step reads.** If you forget one, the step can stay green
+after a change that breaks it. To run everything anyway, use `ffci.ts --all`.
 
-[`examples/cloudflare-worker`](../../examples/cloudflare-worker) has a workflow for a self-hosted runner. Use a self-hosted runner only
-for a private repository, because in a public one a pull request from anyone could run code on your machine.
+## Install packages first
+
+Steps in `before` run one at a time, before the rest, and only if a file in `when`
+changed:
+
+```json
+{
+  "before": [{ "name": "install", "when": ["yarn.lock"], "run": "yarn install --immutable" }]
+}
+```
+
+## Find flaky and slow tests
+
+```sh
+ffci-history.ts
+```
+
+You get the last runs, the slowest files, and every test that passed and failed
+on the same code. To search the output of the last 100 runs:
+
+```sh
+ffci-history.ts --grep "timed out"
+```
+
+The history is in `node_modules/.cache/ffci`. It stays on your machine, and it's
+gone if you delete `node_modules`.
+
+## Use it on GitHub
+
+Copy the [example workflow](../../examples/cloudflare-worker/fast.yml). It needs
+a self-hosted runner, because the speed comes from a machine that stays warm.
+
+**Only do this in a private repository.** In a public one, anyone can open a pull
+request that runs code on your machine.
+
+Failed tests and TypeScript errors show up on their lines in the pull request.
+
+## Look around after a failure
+
+```sh
+ffci.ts --hold 30
+```
+
+If a step fails, the job waits 30 minutes with everything in place, and prints the
+`ssh` command to get in.
+
+## Get a message in Slack
+
+Set `FFCI_SLACK_WEBHOOK`. You'll hear about a failure, and about the first pass
+after it on that branch. Nothing else.

@@ -137,7 +137,7 @@ NodeTest.describe("a run of the changed files only", needsLibraries, () => {
       NodeFS.renameSync(NodePath.join(root, "yarn.lock"), NodePath.join(root, "old.lock"));
       const report = await run(root);
       NodeAssert.equal(filesThatRan(report).length, 3);
-      NodeAssert.match(report.selectionProblem ?? "", /no lockfile/);
+      NodeAssert.equal(report.selectionProblem, "the project has no lockfile");
     },
   );
 

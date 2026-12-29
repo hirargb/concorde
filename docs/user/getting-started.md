@@ -1,48 +1,78 @@
-# Getting started
+# Your first run
 
-Concorde needs Node 26 and a project with its `node_modules` in place. It works with vitest 3, 4 and 5.
+You need Node 26, and a project with a vitest config and its `node_modules`.
+Vitest 3, 4 and 5 all work.
+
+## Get Concorde
 
 ```sh
-node --no-warnings concorde/apps/cli/src/ffci-test.ts --root path/to/your/project
+git clone https://github.com/hirargb/concorde
+export PATH="$PWD/concorde/apps/cli/src:$PATH"
 ```
 
-The last line has the result. The exit code is 0 when all tests passed.
+The `export` lasts until you close the terminal. Put it in your shell profile,
+with the full path, to keep it.
 
-## Options
-
-| Option | What it does |
-| --- | --- |
-| `<text>` | Runs only the test files whose path contains the text |
-| `--config <file>` | Uses another vitest config |
-| `--changed` | Leaves out [the files that no change affects](./changed-tests.md) |
-| `--changed --why` | Also prints why each file runs |
-| `--retry 2` | Runs a failed test again, up to 2 times |
-| `--coverage` | Makes the [coverage reports](./coverage.md) |
-| `--shard 2/3` | Runs [one part](./shards-and-projects.md) of the suite |
-| `--workers 4` | Sets the number of processes |
-| `--json <file>` | Writes the full report |
-| `--no-confirm` | Does not repeat failed files in vitest |
-
-## Which files run in vitest
-
-- A file that replaces modules, for example with `vi.mock`, starts in vitest.
-- A file that fails in Concorde runs again in vitest, and that result counts.
-- A file that failed in Concorde and passed in vitest starts in vitest next time, until its text or Concorde changes.
-
-The output names each of these files.
-
-## Compare the two runners yourself
-
-Write a JSON report with each runner, then compare them test by test:
+## Run your tests
 
 ```sh
-node --no-warnings concorde/apps/cli/src/ffci-test.ts --root . --json concorde.json
+cd your-project
+ffci-test.ts
+```
+
+Look at the last line:
+
+```
+PASS 2 files, 2 passed, 0 failed, 0 skipped, 0 deferred to workerd. build 0.36s, total 0.40s
+```
+
+It says `FAIL` if anything failed, and the exit code is 1. "Deferred" only
+matters for [Workers](cloudflare-workers.md).
+
+The next run is usually quicker, because Concorde remembers which files are slow
+and starts those first.
+
+## Run a few files
+
+```sh
+ffci-test.ts cart checkout
+```
+
+This runs every test file with `cart` or `checkout` in its path.
+
+## Check it against vitest
+
+Don't take our word for it. Run both and compare them test by test:
+
+```sh
+ffci-test.ts --json concorde.json
 yarn vitest run --reporter=json --outputFile=vitest.json
-node --no-warnings concorde/apps/cli/src/ffci-compare.ts concorde.json vitest.json
+ffci-compare.ts concorde.json vitest.json
 ```
 
-## If it stops with an error
+If any test differs, that's a bug. [Tell us](../../CONTRIBUTING.md).
 
-**"esbuild" is missing.** Vite 8 no longer brings esbuild. Set `FFCI_ESBUILD` to the folder of an esbuild package.
+## When vitest steps in
 
-**An option or a plugin is not supported.** Concorde stops instead of ignoring it. You can pass a simpler config with `--config`.
+Sometimes you'll see this:
+
+```
+CHECKED with vitest, because ffci cannot run or confirm it: test/price.test.ts
+```
+
+It means one of two things. The file uses `vi.mock`, which only vitest can run.
+Or the file failed, so Concorde asked vitest for a second opinion. Vitest's
+answer is the one that counts.
+
+## Other options
+
+| Option | Use it to |
+| --- | --- |
+| `--config <file>` | Use another vitest config |
+| `--root <folder>` | Test a project in another folder |
+| `--retry 2` | Try a failed test up to 2 more times |
+| `--workers 4` | Limit the number of processes |
+| `--json <file>` | Save the full report |
+| `--no-confirm` | Skip the second opinion from vitest |
+
+Next, [run only what you changed](changed-tests.md).

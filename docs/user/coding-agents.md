@@ -1,19 +1,27 @@
-# Coding agents
+# Let a coding agent run your tests
 
-Concorde has a server for the Model Context Protocol. In Claude Code:
+Concorde comes with an MCP server. Add it to Claude Code:
 
 ```sh
-claude mcp add concorde -- node --no-warnings /path/to/concorde/apps/mcp/src/ffci-mcp.ts /path/to/your/project
+claude mcp add concorde -- node --no-warnings /path/to/concorde/apps/mcp/src/ffci-mcp.ts /path/to/your-project
+claude mcp get concorde
 ```
 
-| Tool | What the agent can do |
+Use full paths, and look for `Connected`. Other MCP clients work too. Give them the
+same `node` command.
+
+## What the agent can do
+
+| Tool | For |
 | --- | --- |
-| `run_tests` | Run all tests, some files, or only the tests a change affects |
-| `run_steps` | Run the steps of `ffci.json` |
-| `show_history` | See the last runs, the flaky tests and the slowest files |
-| `search_logs` | Find a text in the output of earlier runs |
+| `run_tests` | All tests, a few files, or only what changed |
+| `run_steps` | Every step in `ffci.json` |
+| `show_history` | Recent runs, flaky tests, slow files |
+| `search_logs` | A text in the output of old runs |
 
-The project is fixed when the server starts. The agent cannot choose another folder or pass its own options.
+## What it can't do
 
-`run_steps` runs every command in `ffci.json`, including the ones in `before`. If the agent can also edit that file, it can run any
-command.
+It can't leave the project you named, and it can't add options of its own.
+
+One thing to know: `run_steps` runs the commands in `ffci.json`. An agent that may
+edit that file can make it run anything.

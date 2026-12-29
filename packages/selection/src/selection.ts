@@ -5,6 +5,7 @@ import * as NodePath from "node:path";
 import type { Bundle } from "#project/bundle";
 import type { ProjectConfig } from "#project/config";
 import type { TestFile } from "#project/testFiles";
+import { ProjectError } from "#shared/errors";
 import { requireFromVitest } from "#shared/projectRequire";
 import type { FileResult } from "#shared/results";
 import { TOOL_VERSION } from "#shared/toolVersion";
@@ -59,7 +60,7 @@ export class Selection {
     const lockfiles = findUpwards(root, LOCKFILES).map((file) => NodeFS.readFileSync(file, "utf8"));
     const key = commonKey(root, config, lockfiles);
     const records = new Records(root, cache, key, config.worker?.vars ?? {});
-    if (lockfiles.length === 0) throw new Error("the project has no lockfile");
+    if (lockfiles.length === 0) throw new ProjectError("the project has no lockfile");
     const segments = readSegments(root, code, modules, await loadParser(root));
     return new Selection(records, segments, files);
   }

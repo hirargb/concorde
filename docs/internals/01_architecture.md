@@ -1,36 +1,56 @@
-# Architecture
+# How it works
+
+Vitest is slow for good reasons. It compiles files on demand, gives each test file
+a fresh world, and talks to a real Workers runtime. Concorde keeps the fresh world
+and gets rid of most of the waiting.
 
 ## Where the time goes
 
-1. **One compile.** esbuild builds the app and all test files into one script. Each test file runs that script again, which gives it new
-   modules without a second compile.
-2. **No HTTP between a test and its database.** D1 is `node:sqlite` in memory, and R2 is a map.
-3. **Savepoints.** The isolated storage of a suite or a test is a SQLite savepoint.
-4. **One replay of the migrations.** The first file that applies them records the statements. A file that sends the same statements
-   gets the finished database. At the first different statement, it continues from the exact state before it.
-5. **Virtual timers.** When nothing else can run, the clock jumps to the next timer.
-6. **Processes instead of threads.** SQLite threads in one process wait for one lock.
-7. **Small crypto calls run in place.** HMAC and digests of up to 64 KB skip the thread pool, because the virtual clock cannot see work
-   that waits there.
+**One compile.** esbuild puts the app and all test files in one script. Each test
+file runs that script again and gets new modules, without a second compile.
 
-Points 2, 3, 4, 5 and 7 are for Workers. A plain vitest project gets the compile and the warm processes, so it gains less.
+**No HTTP to the database.** D1 is SQLite inside the test process, and R2 is a map.
+A query is a function call.
 
-## Why the results can be trusted
+**Undo, don't rebuild.** Each test gets a SQLite savepoint. When it ends, the
+database rolls back.
 
-`expect`, the spies, the snapshots and the environments are vitest's own code, loaded from the tested project. Concorde replaces the
-part around them: finding the tests, running them and giving them a platform.
+**Migrations run once.** The first file that applies them records the statements.
+The next file that sends the same ones gets the finished database. If a statement
+differs, that file continues from the exact state before it.
 
-A failure is checked in vitest. A false pass cannot be checked that way, so these rules prevent it:
+**The clock jumps.** When only timers are left, there's nothing to wait for, so
+time moves to the next one. Small HMACs and digests run in place for this reason:
+the clock can't see work that waits in a thread pool.
 
-- An unknown option, plugin or binding stops the run.
-- A test that needs the real runtime is reported as deferred.
-- Faults are put into copies of real projects, and both runners must fail the same tests.
+**Processes, not threads.** SQLite threads in one process wait for the same lock.
 
-## Decisions that look odd
+Only the first and the last one help a plain vitest project. That's why Workers
+gain so much more.
 
-- **The bundle keeps unused code for coverage.** esbuild would remove a function that nobody calls, and the report would then not show it
-  as uncovered.
-- **Selection follows functions, not files.** In a Worker, almost every test imports the app, so a file graph would select everything.
-- **The commands never call `process.exit` at the end.** That drops output that is still in a pipe.
-- **The Workers bindings do not know vitest or the project.** That keeps the packages free of cycles, and `scripts/check-conventions.ts`
-  enforces it.
+## Why you can trust a pass
+
+The matchers, spies, snapshots and environments are vitest's own code, loaded from
+your project. Concorde replaces what's around them.
+
+A failure is easy to check: run it again in vitest. A wrong pass is worse, because
+nobody looks. So:
+
+- An option, plugin or binding we don't know stops the run.
+- A test that needs the real runtime is deferred, and never passes.
+- We put faults into copies of real projects, and both runners must fail the same
+  tests.
+
+## Choices that look odd
+
+**Coverage keeps dead code in the bundle.** esbuild would drop a function that
+nobody calls, and the report would never show that it's untested.
+
+**`--changed` tracks functions.** Almost every test of a Worker imports the whole
+app. Tracking files would run everything, every time.
+
+**Commands never call `process.exit` at the end.** It cuts off output that is still
+in a pipe, and long failure messages lose their last lines.
+
+**The Workers bindings don't know about vitest.** That keeps the packages free of
+circles. `scripts/check-conventions.ts` makes sure it stays that way.
