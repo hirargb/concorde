@@ -7,7 +7,8 @@
   "bin": {
     "ffci": "bin/ffci.ts",
     "ffci-test": "bin/ffci-test.ts",
-    "ffci-compare": "bin/ffci-compare.ts"
+    "ffci-compare": "bin/ffci-compare.ts",
+    "ffci-history": "bin/ffci-history.ts"
   },
   "scripts": {
     "test": "node --no-warnings --test 'src/**/*.test.ts' 'bin/*.test.ts'"

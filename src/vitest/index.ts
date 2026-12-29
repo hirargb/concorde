@@ -15,7 +15,7 @@ export interface TestFileRun {
 
 export function createTestFileRun(
   { expect, spies, titles, passThrough }: TestLibraries,
-  config: Pick<ProjectConfig, "testTimeout" | "hookTimeout" | "mocks">,
+  config: Pick<ProjectConfig, "testTimeout" | "hookTimeout" | "retry" | "retry" | "mocks">,
   isolation: Isolation,
   snapshots: Snapshots,
   resetModules: () => void,

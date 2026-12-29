@@ -113,7 +113,25 @@ export class Executor {
 
   async #runTest(test: TestCase, suites: readonly Suite[]): Promise<void> {
     const start = realTime.now();
-    const title = titleOf(suites, test.name);
+    const id = ++this.#testCount;
+    let retries = 0;
+    let attempt = await this.#attemptTest(test, suites, id);
+    while (attempt.errors.length > 0 && retries < test.retry) {
+      retries++;
+      attempt = await this.#attemptTest(test, suites, id);
+    }
+    const { errors, isSkipped } = attempt;
+    this.results.push({
+      name: titleOf(suites, test.name),
+      status: errors.length > 0 ? "failed" : isSkipped ? "skipped" : "passed",
+      durationMs: realTime.now() - start,
+      detail: errors.length > 0 ? errors.map(describeError).join("\n") : null,
+      ...(retries > 0 && { retries }),
+    });
+  }
+
+  /** One try of a test, with all its hooks. */
+  async #attemptTest(test: TestCase, suites: readonly Suite[], id: number) {
     const cleanups: Cleanup[] = [];
     const errors: unknown[] = [];
     let isSkipped = false;
@@ -140,7 +158,7 @@ export class Executor {
     this.#isolation.push("test");
     await attempt(async () => {
       const names = [...suites.slice(1).map((suite) => suite.name), test.name];
-      this.#beforeTest({ id: ++this.#testCount, names });
+      this.#beforeTest({ id, names });
       this.#expect.setState({ ...NO_ASSERTIONS, currentTestName: names.join(" > ") });
       for (const suite of suites) await runHooks(suite.beforeEach, "beforeEach", cleanups, context);
       const body = () => withTimeout(() => test.body(context), test.timeoutMs, "Test");
@@ -159,13 +177,7 @@ export class Executor {
       for (const cleanup of this.#onFailed.toReversed()) await attempt(cleanup);
     }
     this.#isolation.pop();
-
-    const duration = realTime.now() - start;
-    if (errors.length > 0) {
-      this.#report(title, "failed", duration, errors.map(describeError).join("\n"));
-    } else {
-      this.#report(title, isSkipped ? "skipped" : "passed", duration, null);
-    }
+    return { errors, isSkipped };
   }
 
   #checkAssertionCount(): void {

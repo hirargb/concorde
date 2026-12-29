@@ -46,18 +46,37 @@ Following the functions costs time, so a run in which every file is affected is 
 ## Commands
 
     node bin/ffci.ts <project>                      all steps of <project>/ffci.json, in parallel
+    node bin/ffci.ts --changed <project>            the same, with only the tests that a change affects
+    node bin/ffci.ts --all <project>                also the steps that passed before on the same files
+    node bin/ffci.ts --hold 30 <project>            after a failure, keep the job for 30 minutes for SSH
+    node bin/ffci-history.ts <project>              the last runs, the flaky tests and the slowest files
+    node bin/ffci-history.ts --grep <text> ...      search the output of all steps of the last 100 runs
     node bin/ffci-test.ts --root <project> [name]   only the tests, or only the files that match a name
     node bin/ffci-test.ts --config <file> ...       with another vitest config
     node bin/ffci-test.ts --changed --why ...       only the tests that a change affects, with the reasons
+    node bin/ffci-test.ts --retry 2 ...             run a failed test again, up to 2 times
     node bin/ffci-compare.ts fast.json vitest*.json compare with vitest's JSON reports, test by test
 
 Needs Node 26, which runs the TypeScript files directly. There is no build. The tested project must have its `node_modules`.
+
+## Steps, reports and history
+
+- **Skipped steps.** A step with `"paths": ["src/**", "yarn.lock"]` does not run when it passed before on the same files. The paths must
+  name every file that the step reads. A pattern that matches no file is an error. Outside a git repository the step always runs.
+- **Flaky tests.** A test that passes only after another try is printed as `FLAKY`. `ffci-history` also finds the tests that failed and
+  passed on the same code in different runs.
+- **GitHub.** In a GitHub job, each failed test and each TypeScript error is shown at its line in the pull request, and the page of the run
+  gets a summary.
+- **Slack.** Set the environment variable `FFCI_SLACK_WEBHOOK`. A message goes out for a failure, and for the first pass after one on the
+  same branch.
+- The history, the logs and the records are in `node_modules/.cache/ffci` of the project, on this machine only.
 
 ## Code
 
 - `src/runTests.ts` runs the tests of a project, and `src/pipeline.ts` runs the steps of `ffci.json`.
 - `src/project/` reads the project: its settings, its configuration and the compile.
 - `src/selection/` finds the tests that a change affects.
+- `src/reporting/` is the history, the logs, GitHub, Slack and the hold.
 - `src/worker/` is the process that runs test files, and the pool that starts it.
 - `src/platforms/` is what a test file runs on: the Workers platform, or Node with a vitest environment.
 - `src/vitest/` collects and executes the tests of one file. `src/confirm.ts` runs vitest itself.

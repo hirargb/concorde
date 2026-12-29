@@ -1,5 +1,6 @@
 import * as path from "node:path";
 
+import { ProjectError } from "../errors.ts";
 import { requireFromVitest } from "../projectRequire.ts";
 import type { Esbuild } from "./esbuild.ts";
 import {
@@ -26,6 +27,8 @@ export interface ProjectConfig {
   readonly exclude: readonly string[];
   readonly testTimeout: number;
   readonly hookTimeout: number;
+  /** How often a failed test runs again. */
+  readonly retry: number;
   readonly globals: boolean;
   readonly environment: string;
   readonly environmentOptions: Readonly<Record<string, unknown>>;
@@ -37,6 +40,11 @@ export interface ProjectConfig {
   readonly mocks: MockOptions;
   /** Null for a project that runs in Node and not in a Worker. */
   readonly worker: WorkerConfig | null;
+}
+
+function toRetry(retry: unknown = 0): number {
+  if (typeof retry === "number") return retry;
+  throw new ProjectError("the vitest config uses what ffci lacks: test.retry with conditions");
 }
 
 export async function loadConfig(
@@ -56,6 +64,7 @@ export async function loadConfig(
     exclude: test.exclude ?? defaultExclude,
     testTimeout: test.testTimeout ?? 5_000,
     hookTimeout: test.hookTimeout ?? 10_000,
+    retry: toRetry(test.retry),
     globals: test.globals ?? false,
     environment: test.environment ?? "node",
     environmentOptions: test.environmentOptions ?? {},

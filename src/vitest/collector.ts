@@ -11,6 +11,8 @@ import { formatTitle, parseTable, type TitleFormat, toTitle } from "./titles.ts"
 export interface Timeouts {
   readonly testTimeout: number;
   readonly hookTimeout: number;
+  /** How often a test runs again after a failure, when the test itself does not say it. */
+  readonly retry: number;
 }
 
 interface TaskOptions {
@@ -89,23 +91,32 @@ export class Collector {
   readonly describe: ReturnType<typeof withForms>;
   readonly it: ReturnType<typeof withForms>;
   readonly #bodies = new Map<Suite, Body>();
+  /** The options that a suite gives to the tests in it. */
+  readonly #inherited = new Map<Suite, TaskOptions>();
   #current: Suite = this.root;
   #timeouts: Timeouts;
 
   constructor(timeouts: Timeouts, titles: TitleFormat) {
     this.#timeouts = timeouts;
-    this.describe = withForms((mode, name, body) => {
+    this.describe = withForms((mode, name, body, { timeout, retry }) => {
       const suite = createSuite(name, mode);
       this.#current.tasks.push(suite);
       this.#bodies.set(suite, body);
+      this.#inherited.set(suite, {
+        ...this.#inherited.get(this.#current),
+        ...(timeout !== undefined && { timeout }),
+        ...(retry !== undefined && { retry }),
+      });
     }, titles);
     this.it = withForms((mode, name, body: TestBody, options) => {
-      if (options.retry || options.repeats) {
-        throw new Error(`retry and repeats are not supported: ${name}`);
+      const inherited = this.#inherited.get(this.#current);
+      const retry = options.retry ?? inherited?.retry ?? this.#timeouts.retry;
+      if (options.repeats || typeof retry !== "number") {
+        throw new Error(`repeats, and retry with conditions, are not supported: ${name}`);
       }
-      const timeoutMs = options.timeout ?? this.#timeouts.testTimeout;
+      const timeoutMs = options.timeout ?? inherited?.timeout ?? this.#timeouts.testTimeout;
       const mustFail = options.fails === true;
-      this.#current.tasks.push({ kind: "test", name, mode, body, timeoutMs, mustFail });
+      this.#current.tasks.push({ kind: "test", name, mode, body, timeoutMs, retry, mustFail });
     }, titles);
   }
 

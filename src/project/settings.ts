@@ -3,13 +3,20 @@ import * as path from "node:path";
 
 import { ProjectError } from "../errors.ts";
 
-interface TestStep {
+interface StepOptions {
   readonly name: string;
+  /**
+   * Patterns for the files that the result depends on. When the step passed before on the same
+   * files, it does not run again.
+   */
+  readonly paths?: readonly string[];
+}
+
+interface TestStep extends StepOptions {
   readonly tests: true;
 }
 
-interface CommandStep {
-  readonly name: string;
+interface CommandStep extends StepOptions {
   readonly run: string;
 }
 
@@ -58,11 +65,16 @@ export function readSettings(root: string): Settings {
       if (!Array.isArray(when)) throw new ProjectError(`${file}: "when" must be a list of files`);
       return { name: text(step, "name"), run: text(step, "run"), when: when.map(String) };
     }),
-    steps: list("steps").map((step) =>
-      step["tests"] === true
-        ? { name: text(step, "name"), tests: true }
-        : { name: text(step, "name"), run: text(step, "run") },
-    ),
+    steps: list("steps").map((step) => {
+      const { paths } = step;
+      if (paths !== undefined && !(Array.isArray(paths) && paths.length > 0)) {
+        throw new ProjectError(`${file}: "paths" must be a list of patterns`);
+      }
+      const options = { name: text(step, "name"), ...(paths && { paths: paths.map(String) }) };
+      return step["tests"] === true
+        ? { ...options, tests: true }
+        : { ...options, run: text(step, "run") };
+    }),
     workerdOnly: list("workerdOnly").map((entry) => ({
       file: text(entry, "file"),
       test: text(entry, "test"),

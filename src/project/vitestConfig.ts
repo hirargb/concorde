@@ -43,6 +43,7 @@ export interface VitestConfig {
     readonly clearMocks?: boolean;
     readonly mockReset?: boolean;
     readonly restoreMocks?: boolean;
+    readonly retry?: unknown;
     readonly unstubEnvs?: boolean;
     readonly unstubGlobals?: boolean;
     readonly poolOptions?: { readonly workers?: WorkersPoolOptions };
@@ -69,6 +70,7 @@ const SUPPORTED_OPTIONS = [
   "clearMocks",
   "mockReset",
   "restoreMocks",
+  "retry",
   "unstubEnvs",
   "unstubGlobals",
   "poolOptions",

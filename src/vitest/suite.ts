@@ -44,6 +44,8 @@ export interface TestCase {
   readonly mode: Mode;
   readonly body: TestBody;
   readonly timeoutMs: number;
+  /** How often the test may run again after a failure. */
+  readonly retry: number;
   /** The test passes only when its body throws. */
   readonly mustFail: boolean;
 }
