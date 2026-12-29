@@ -56,6 +56,10 @@ Following the functions costs time, so a run in which every file is affected is 
     node bin/ffci-test.ts --config <file> ...       with another vitest config
     node bin/ffci-test.ts --changed --why ...       only the tests that a change affects, with the reasons
     node bin/ffci-test.ts --retry 2 ...             run a failed test again, up to 2 times
+    node bin/ffci-test.ts --coverage ...            the coverage reports and limits of the vitest config
+    node bin/ffci-test.ts --shard 2/3 ...           one of three parts, and bin/ffci-merge.ts joins them
+    node bin/ffci-mcp.ts <project>                  a server for coding agents
+    node bin/ffci-cache.ts <empty folder>           a cache server for Nx, Turborepo and Bazel
     node bin/ffci-compare.ts fast.json vitest*.json compare with vitest's JSON reports, test by test
 
 Needs Node 26, which runs the TypeScript files directly. There is no build. The tested project must have its `node_modules`.
@@ -101,14 +105,42 @@ Both ran on the Linux machine of the section "Public projects". Each time is the
   same branch.
 - The history, the logs and the records are in `node_modules/.cache/ffci` of the project, on this machine only.
 
+## For coding agents
+
+`bin/ffci-mcp.ts <project>` is a server for the Model Context Protocol over stdin and stdout. An agent can run the tests, run the steps of
+`ffci.json`, read the history and search the logs. It works with the versions from 2024-11-05 to 2026-07-28. In Claude Code:
+
+    claude mcp add ffci -- node --no-warnings <this folder>/bin/ffci-mcp.ts <project>
+
+The agent cannot choose another folder and cannot give options. `run_steps` runs the commands of `ffci.json`, also those in `before`.
+
+## A shared cache for Nx, Turborepo and Bazel
+
+`bin/ffci-cache.ts <empty folder>` keeps the outputs of these tools for all machines. `FFCI_CACHE_TOKEN` is the secret for reading and
+writing, and `FFCI_CACHE_READ_TOKEN` is an optional one that can only read, for jobs that must not change the cache. Each needs 32
+characters or more. The server listens on this machine only. For others, use `--host` and a proxy with TLS.
+
+| tool | settings |
+|---|---|
+| Nx | `NX_SELF_HOSTED_REMOTE_CACHE_SERVER=http://127.0.0.1:7650`, `NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN` |
+| Turborepo | `TURBO_API=http://127.0.0.1:7650`, `TURBO_TOKEN`, `TURBO_TEAM` with any name |
+| Bazel | `--remote_cache=http://127.0.0.1:7650/bazel/v1`, `--remote_header="Authorization=Bearer <token>"` |
+
+An entry is visible only when it is complete, and it never changes, except for the action results of Bazel. At `--max-gb` (20) the server
+deletes the entries that nobody used for the longest time. The tests follow the published interface of each tool. The tools themselves were
+not run against it.
+
 ## Code
 
 - `src/runTests.ts` runs the tests of a project, and `src/pipeline.ts` runs the steps of `ffci.json`.
 - `src/project/` reads the project: its settings, its configuration and the compile.
 - `src/selection/` finds the tests that a change affects.
+- `src/coverage/` makes the coverage reports.
 - `src/reporting/` is the history, the logs, GitHub, Slack and the hold.
+- `src/agent/` is the server for coding agents, and `src/cacheServer/` is the cache server.
 - `src/worker/` is the process that runs test files, and the pool that starts it.
 - `src/platforms/` is what a test file runs on: the Workers platform, or Node with a vitest environment.
+- `src/workers/` has the bindings of a Worker, such as KV, queues and Durable Objects.
 - `src/vitest/` collects and executes the tests of one file. `src/confirm.ts` runs vitest itself.
 - `src/d1/` and `src/r2.ts` are the storage. `src/virtualClock.ts` is the time.
 
