@@ -1,49 +1,28 @@
 import * as NodeAssert from "node:assert/strict";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
-import * as NodeEvents from "node:events";
 import * as NodeFS from "node:fs";
-import * as NodeHttp from "node:http";
-import * as NodeNet from "node:net";
 import * as NodePath from "node:path";
 import * as NodeTest from "node:test";
 import * as NodeTimersPromises from "node:timers/promises";
 
-import { createTempDirectory } from "#testkit/project";
+import { bodyOf, HOST_TOKEN, serve, startStandInHost } from "#testkit/standInHost";
 
 import { GitHub } from "./github.ts";
 import { Records } from "./records.ts";
 import { RunnerPool } from "./runnerPool.ts";
 import { SandboxHost } from "./sandboxHost.ts";
 
-const HOST_TOKEN = "host-token";
 const GITHUB_TOKEN = "github-token";
 const REPOSITORY = "octo/website";
 
-/** Ends like GitHub's runner after a job, when the file `finish` appears or the machine is gone. */
+/** Ends like GitHub's runner after a job, when the file `finish` appears or its folder is gone. */
 const FAKE_RUNNER = `#!/bin/sh
 echo "$@" > ../arguments
 while [ ! -f ../finish ] && [ -f ../arguments ]; do sleep 0.05; done
 cat ../finish
 `;
 const SUCCESS = "2026-01-01 00:00:00Z: Job build (22) completed with result: Succeeded\n";
-
-async function serve(t: NodeTest.TestContext, listener: NodeHttp.RequestListener) {
-  const server = NodeHttp.createServer(listener).listen(0, "127.0.0.1");
-  await NodeEvents.once(server, "listening");
-  t.after(() => {
-    server.closeAllConnections();
-    server.close();
-  });
-  const { port } = server.address() as NodeNet.AddressInfo;
-  return `http://127.0.0.1:${port}`;
-}
-
-async function bodyOf(message: NodeHttp.IncomingMessage): Promise<string> {
-  const chunks: Buffer[] = [];
-  for await (const chunk of message) chunks.push(chunk);
-  return Buffer.concat(chunks).toString();
-}
 
 async function until(what: string, isTrue: () => boolean): Promise<void> {
   for (let round = 0; round < 400; round += 1) {
@@ -53,71 +32,11 @@ async function until(what: string, isTrue: () => boolean): Promise<void> {
   throw new Error(`waited 10 s for: ${what}`);
 }
 
-/** Each machine is a home folder, and its commands run in a real shell. */
 async function createWorld(t: NodeTest.TestContext) {
-  const root = createTempDirectory(t);
-  const machines = new Map<string, string>();
+  const { root, url: hostUrl, machines, failures, destroy } = await startStandInHost(t);
   const runners = new Map<number, unknown>();
-  const commands = new Map<NodeChildProcess.ChildProcess, string>();
-  const failures = { create: 0, exec: 0, removal: 0 };
+  const refusals = { removal: 0 };
   let nextRunner = 1;
-  /** The commands of a machine end with it. */
-  const destroy = (id: string) => {
-    const home = machines.get(id);
-    machines.delete(id);
-    for (const [child, machine] of commands) if (machine === id) child.kill("SIGKILL");
-    if (home) NodeFS.rmSync(NodePath.join(home, ".concorde", "arguments"), { force: true });
-  };
-
-  const hostUrl = await serve(t, async (request, response) => {
-    const { pathname, searchParams } = new URL(request.url ?? "", "http://host");
-    const [, , , id = "", action] = pathname.split("/");
-    const answer = (status: number, body: unknown) => {
-      response.writeHead(status).end(typeof body === "string" ? body : JSON.stringify(body));
-    };
-    const body = await bodyOf(request);
-    if (request.headers.authorization !== `Bearer ${HOST_TOKEN}`) return answer(401, {});
-    if (request.method === "POST" && !id) {
-      const { id: wanted } = JSON.parse(body);
-      NodeAssert.match(wanted, /^sbx_[0-9a-f]{16}$/);
-      if (failures.create > 0) {
-        failures.create -= 1;
-        return answer(503, { error: "the host is full" });
-      }
-      const home = NodePath.join(root, wanted);
-      NodeFS.mkdirSync(home);
-      machines.set(wanted, home);
-      return answer(201, { id: wanted });
-    }
-    const home = machines.get(id);
-    if (!home) return answer(404, { error: `no sandbox ${id}` });
-    if (request.method === "DELETE") {
-      destroy(id);
-      return answer(200, {});
-    }
-    if (action === "exec") {
-      if (failures.exec > 0) {
-        failures.exec -= 1;
-        return answer(500, { error: "the host restarts" });
-      }
-      const { command } = JSON.parse(body);
-      const child = NodeChildProcess.spawn("bash", ["-c", command], {
-        env: { HOME: home, PATH: process.env["PATH"] },
-      });
-      commands.set(child, id);
-      const output = { stdout: "", stderr: "" };
-      child.stdout.on("data", (data) => (output.stdout += data));
-      child.stderr.on("data", (data) => (output.stderr += data));
-      const [code] = await NodeEvents.once(child, "close");
-      commands.delete(child);
-      if (!machines.has(id)) return answer(404, { error: `no sandbox ${id}` });
-      return answer(200, { exit_code: code, ...output });
-    }
-    const file = searchParams.get("path") ?? "";
-    if (request.method === "GET") return answer(200, NodeFS.readFileSync(file, "utf8"));
-    NodeFS.writeFileSync(file, body);
-    answer(200, {});
-  });
 
   const githubUrl = await serve(t, async (request, response) => {
     const answer = (status: number, body?: unknown) => {
@@ -129,8 +48,8 @@ async function createWorld(t: NodeTest.TestContext) {
     NodeAssert.ok(request.url?.startsWith(base), request.url);
     const last = (request.url ?? "").slice(base.length);
     if (request.method === "DELETE") {
-      if (failures.removal > 0) {
-        failures.removal -= 1;
+      if (refusals.removal > 0) {
+        refusals.removal -= 1;
         return answer(422, { message: "the runner is busy" });
       }
       return answer(runners.delete(Number(last)) ? 204 : 404);
@@ -176,6 +95,7 @@ async function createWorld(t: NodeTest.TestContext) {
     };
     t.after(async () => {
       controller.abort();
+      finishAll("");
       for (const id of machines.keys()) destroy(id);
       await ended;
     });
@@ -188,7 +108,7 @@ async function createWorld(t: NodeTest.TestContext) {
     const text = NodeFS.readFileSync(list, "utf8").trim();
     return text.split("\n").map((line) => JSON.parse(line));
   };
-  return { destroy, directory, machines, runners, failures, lines, start, ready, jobs };
+  return { destroy, directory, machines, runners, failures, refusals, lines, start, ready, jobs };
 }
 
 NodeTest.test("a machine takes one job, and a new one replaces it", async (t) => {
@@ -285,7 +205,7 @@ NodeTest.test("a deletion that fails is tried again", async (t) => {
   const world = await createWorld(t);
   const { finishAll } = world.start(1);
   await until("a machine", () => world.ready() === 1);
-  world.failures.removal = 1;
+  world.refusals.removal = 1;
   finishAll(SUCCESS);
   await until("a new machine", () => world.ready() === 2);
   NodeAssert.ok(world.lines.some((line) => line.includes("cannot delete")));

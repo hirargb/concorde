@@ -83,5 +83,17 @@ Any program works if it answers these calls with a bearer token:
 | `PUT` and `GET /v1/sandboxes/<id>/files?path=` | Writes or reads a file |
 | `DELETE /v1/sandboxes/<id>` | Deletes the machine, and answers 404 when it doesn't exist |
 
+Check yours before you trust it with a job. These tests make a few machines on it
+and delete them:
+
+```sh
+cd concorde
+export FFCI_SANDBOX_URL=http://127.0.0.1:7070 FFCI_SANDBOX_TOKEN=<token>
+node --no-warnings --test apps/runners/src/sandboxHost.test.ts
+```
+
+They also check that a machine can run Docker, and that it can't reach your private
+network.
+
 An id is `sbx_` and 16 hex digits. The machine needs Linux, bash, curl and tar, and
 the commands must not run as root.
