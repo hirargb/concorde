@@ -33,16 +33,26 @@ export function printReport(report: RunReport, { why = false } = {}): void {
   }
 }
 
-export function printSummary(report: RunReport): void {
+type Result = Pick<
+  RunReport,
+  "ok" | "shard" | "files" | "allFiles" | "counts" | "buildMs" | "totalMs"
+>;
+
+export function formatResult(report: Result): string {
   const { ok, shard, files, allFiles, buildMs, totalMs } = report;
   const { passed, failed, skipped, deferred } = report.counts;
   const part = shard
     ? `part ${shard.index} of ${shard.count}, ${files.length} of ${allFiles.length} files`
     : `${files.length} files`;
-  console.log(
-    `${ok ? "PASS" : "FAIL"} ${part}, ${passed} passed, ${failed} failed, ${skipped} skipped, ` +
-      `${deferred} deferred to workerd. build ${seconds(buildMs)}s, total ${seconds(totalMs)}s`,
+  return (
+    `${ok ? "PASS" : "FAIL"} ${part}, ${passed} passed, ${failed} failed, ${skipped} skipped` +
+    `${deferred === 0 ? "" : `, ${deferred} deferred to workerd`}. ` +
+    `build ${seconds(buildMs)}s, total ${seconds(totalMs)}s`
   );
+}
+
+export function printSummary(report: RunReport): void {
+  console.log(formatResult(report));
 }
 
 function printFile(result: FileResult): void {

@@ -4,7 +4,6 @@ New here? [Get your first run](user/getting-started.md), then pick what you need
 
 - [Run only what you changed](user/changed-tests.md)
 - [Run all of CI at once](user/ci-steps.md), and find flaky tests
-- [Test a Cloudflare Worker](user/cloudflare-workers.md)
 - [Get coverage](user/coverage.md)
 - [Split a run over machines](user/shards-and-projects.md)
 - [Let a coding agent run your tests](user/coding-agents.md)

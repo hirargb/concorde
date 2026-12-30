@@ -21,6 +21,7 @@ import {
 import { holdJob } from "./hold.ts";
 import { saveLogs, searchLogs } from "./logs.ts";
 import { messageFor, sendToSlack } from "./slack.ts";
+import { formatResult } from "./terminal.ts";
 
 const code = (id: string, branch = "main") => ({ id, branch, commit: `${id}00000000` });
 
@@ -117,6 +118,27 @@ const file = (more: Partial<FileResult>): FileResult => ({
   durationMs: 1,
   console: [],
   ...more,
+});
+
+NodeTest.test("the last line names deferred tests only when there are some", () => {
+  const counts = { passed: 2, failed: 0, skipped: 1, deferred: 0 };
+  const report = {
+    ok: true,
+    shard: null,
+    files: [],
+    allFiles: [],
+    buildMs: 360,
+    totalMs: 400,
+    counts,
+  };
+  NodeAssert.equal(
+    formatResult(report),
+    "PASS 0 files, 2 passed, 0 failed, 1 skipped. build 0.36s, total 0.40s",
+  );
+  NodeAssert.match(
+    formatResult({ ...report, counts: { ...counts, deferred: 3 } }),
+    /1 skipped, 3 deferred to workerd\. build/,
+  );
 });
 
 NodeTest.test("GitHub gets the file and the line, and no text can add a command", () => {

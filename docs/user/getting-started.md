@@ -13,6 +13,16 @@ export PATH="$PWD/concorde/apps/cli/src:$PATH"
 The `export` lasts until you close the terminal. Put it in your shell profile,
 with the full path, to keep it.
 
+## Try the example first
+
+[`examples/basic`](../../examples/basic) is a tiny project with two test files:
+
+```sh
+cd concorde/examples/basic
+yarn install --frozen-lockfile --ignore-scripts
+ffci-test.ts
+```
+
 ## Run your tests
 
 ```sh
@@ -23,11 +33,10 @@ ffci-test.ts
 Look at the last line:
 
 ```
-PASS 2 files, 2 passed, 0 failed, 0 skipped, 0 deferred to workerd. build 0.36s, total 0.40s
+PASS 2 files, 2 passed, 0 failed, 0 skipped. build 0.36s, total 0.40s
 ```
 
-It says `FAIL` if anything failed, and the exit code is 1. "Deferred" only
-matters for [Workers](cloudflare-workers.md).
+It says `FAIL` if anything failed, and the exit code is 1.
 
 The next run is usually quicker, because Concorde remembers which files are slow
 and starts those first.

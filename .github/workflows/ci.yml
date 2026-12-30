@@ -1,5 +1,5 @@
-# Only GitHub's own actions, pinned by commit. The TypeScript code has no packages. The tests that need
-# vitest and esbuild are skipped here and run on a machine that has them (FFCI_LIBS, see docs/operations/00_development.md).
+# Only GitHub's own actions, pinned by commit. The TypeScript code has no packages. In the job `test`, the tests that
+# need vitest and esbuild are skipped. They run on a machine that has them (FFCI_LIBS, see docs/operations/00_development.md).
 name: CI
 on:
   push:
@@ -20,6 +20,25 @@ jobs:
           node-version: '26.13.1'
       - run: node --no-warnings scripts/check-conventions.ts
       - run: node --no-warnings --test 'apps/**/*.test.ts' 'packages/**/*.test.ts' 'scripts/**/*.test.ts'
+  # The only job that installs packages: the example's, from its lockfile and without their install scripts.
+  example:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26.13.1'
+          package-manager-cache: false
+      - run: node --no-warnings apps/cli/src/ffci.ts examples/basic
+      - name: Vitest gives the same results
+        working-directory: examples/basic
+        run: |
+          node --no-warnings ../../apps/cli/src/ffci-test.ts --json "$RUNNER_TEMP/concorde.json"
+          yarn --silent vitest run --reporter=json --outputFile="$RUNNER_TEMP/vitest.json"
+          node --no-warnings ../../apps/cli/src/ffci-compare.ts "$RUNNER_TEMP/concorde.json" "$RUNNER_TEMP/vitest.json"
   # rustup is on GitHub's machines and reads the version from rust-toolchain.toml. Cargo.lock has the checksum of each crate.
   rust:
     runs-on: ubuntu-24.04
