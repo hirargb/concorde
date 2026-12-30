@@ -23,4 +23,8 @@ and tell us how to reproduce it. We'll answer there.
   TLS in front.
 - **Nothing reaches `main` without a pull request.** The tests must pass first, and
   the workflows only use GitHub's own actions, pinned by commit.
+- **The review apps have write access.** CodeRabbit and Macroscope ask for it, and
+  GitHub can't give them less. They can't push to `main` or report a required check,
+  but they could merge a pull request that passed. Our settings for them turn off
+  approvals.
 - **Nobody outside the project has audited it.**
