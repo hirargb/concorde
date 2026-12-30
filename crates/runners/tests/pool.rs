@@ -420,7 +420,11 @@ fn no_secret_gets_into_the_log_or_the_records() {
         text += &fs::read_to_string(file).unwrap();
     }
     assert!(text.contains("Succeeded") && text.contains("runnerId"));
-    for secret in ["secret-", HOST_TOKEN, GITHUB_TOKEN] {
-        assert!(!text.contains(secret), "{secret}");
+    for (kind, secret) in [
+        ("job config", "secret-"),
+        ("host token", HOST_TOKEN),
+        ("GitHub token", GITHUB_TOKEN),
+    ] {
+        assert!(!text.contains(secret), "the {kind} is in a file");
     }
 }

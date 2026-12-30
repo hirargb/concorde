@@ -135,10 +135,18 @@ function toPath(value: unknown): string | null {
 /** Changes when the content of a file, or the list of names in a folder, changes. */
 export function hashFile(file: string): string {
   try {
-    if (!NodeFS.statSync(file).isDirectory())
-      return NodeCrypto.hash("sha1", NodeFS.readFileSync(file));
-    return NodeCrypto.hash("sha1", JSON.stringify(NodeFS.readdirSync(file).sort()));
+    return NodeCrypto.hash("sha1", readFileOrNames(file));
   } catch {
     return "absent";
+  }
+}
+
+/** Reads without a check before it, because a file can become a folder between the two. */
+function readFileOrNames(file: string): Buffer | string {
+  try {
+    return NodeFS.readFileSync(file);
+  } catch (error) {
+    if (Object(error).code !== "EISDIR") throw error;
+    return JSON.stringify(NodeFS.readdirSync(file).sort());
   }
 }

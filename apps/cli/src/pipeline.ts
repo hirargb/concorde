@@ -95,9 +95,7 @@ async function runWhenChanged(
   passesToKeep: number,
 ): Promise<StepResult> {
   const stampFile = NodePath.join(cacheDirectory(root), `${step.name.replaceAll("/", "-")}.stamp`);
-  const passes = NodeFS.existsSync(stampFile)
-    ? NodeFS.readFileSync(stampFile, "utf8").split("\n")
-    : [];
+  const passes = readIfPresent(stampFile)?.toString().split("\n") ?? [];
   if (passes.includes(stamp)) {
     return { name: step.name, status: "unchanged", durationMs: 0, output: "", cpuMs: 0 };
   }
@@ -114,12 +112,19 @@ function stampOf(root: string, step: SetupStep | Step, files: readonly string[])
   const command = "run" in step ? step.run : "tests";
   const hash = NodeCrypto.createHash("sha256").update(JSON.stringify([command, process.version]));
   for (const name of files) {
-    const file = NodePath.join(root, name);
-    hash
-      .update(`\0${name}\0`)
-      .update(NodeFS.existsSync(file) ? NodeFS.readFileSync(file) : "absent");
+    hash.update(`\0${name}\0`).update(readIfPresent(NodePath.join(root, name)) ?? "absent");
   }
   return hash.digest("hex");
+}
+
+/** Reads without a check before it, because another step can remove the file between the two. */
+function readIfPresent(file: string): Buffer | null {
+  try {
+    return NodeFS.readFileSync(file);
+  } catch (error) {
+    if (["ENOENT", "ENOTDIR"].includes(Object(error).code)) return null;
+    throw error;
+  }
 }
 
 function runStep(
