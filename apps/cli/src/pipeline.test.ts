@@ -117,3 +117,26 @@ NodeTest.test("the processor time of a step is measured, and its exit code is ke
   NodeAssert.ok(Number(first?.cpuMs) >= 100, `${first?.cpuMs}`);
   NodeAssert.deepEqual([second?.status, second?.output], ["failed", "text\n"]);
 });
+
+NodeTest.test("the shell never runs a part of a folder name or an argument", async (t) => {
+  const root = NodePath.join(createTempDirectory(t), `it's "a" $(touch injected) ; touch injected`);
+  NodeFS.mkdirSync(root);
+  const settings = { steps: [{ name: "tests", tests: true }] };
+  NodeFS.writeFileSync(NodePath.join(root, "ffci.json"), JSON.stringify(settings));
+  const argument = "--$(touch injected)`touch injected`;touch injected";
+  const [step] = (await runPipeline(root, { testArguments: [argument] })).steps;
+  NodeAssert.ok(step?.output.includes(argument), step?.output);
+  NodeAssert.equal(NodeFS.existsSync(NodePath.join(root, "injected")), false);
+});
+
+NodeTest.test("a file that git knows but that is gone counts as a change", async (t) => {
+  const root = createPipeline(t, { steps: [{ name: "a", paths: ["*.txt"], run: "true" }] });
+  const file = NodePath.join(root, "a.txt");
+  NodeFS.writeFileSync(file, "1");
+  NodeChildProcess.execFileSync("git", ["init", "-q", root]);
+  NodeChildProcess.execFileSync("git", ["-C", root, "add", "a.txt"]);
+  const status = async () => (await runPipeline(root)).steps[0]?.status;
+  NodeAssert.deepEqual([await status(), await status()], ["passed", "unchanged"]);
+  NodeFS.rmSync(file);
+  NodeAssert.deepEqual([await status(), await status()], ["passed", "unchanged"]);
+});
