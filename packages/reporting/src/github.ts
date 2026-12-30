@@ -75,8 +75,8 @@ export function formatSummary(report: RunReport): string {
   return [
     `### Tests ${ok ? "passed" : "failed"} in ${(totalMs / 1000).toFixed(1)} s`,
     "",
-    `${counts.passed} passed, ${counts.failed} failed, ${counts.skipped} skipped, ` +
-      `${counts.deferred} deferred. ${files.length} files, ${reused} of them not affected.`,
+    `${counts.passed} passed, ${counts.failed} failed, ${counts.skipped} skipped` +
+      `${counts.deferred === 0 ? "" : `, ${counts.deferred} deferred`}. ${files.length} files, ${reused} of them not affected.`,
     ...(problems.length === 0 ? [] : ["", "| File | Test | Error |", "|---|---|---|", ...problems]),
     ...(retried.length === 0
       ? []

@@ -43,6 +43,12 @@ The project needs vitest and esbuild. The React test also wants `jsdom` and
 **GitHub skips these too, so run them before you open a pull request.** If you can,
 do it with vitest 3, 4 and 5. They differ more than you'd think.
 
+## Change the example
+
+`examples/basic` is what new users copy, so CI runs it with Concorde and with vitest
+and compares the results. Its packages are the only ones in this repository. If you
+update one, keep `yarn.lock` in the same commit.
+
 ## Check the types
 
 This also borrows from another project:

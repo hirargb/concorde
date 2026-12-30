@@ -1,0 +1,24 @@
+# This needs a self-hosted runner in a private repository. In a public one, a pull request from anyone could
+# run code on your machine. Clone Concorde into the home folder of the runner first.
+name: CI
+on:
+  push:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  ci:
+    runs-on: self-hosted
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          clean: false # keeps node_modules, and ffci.json installs again when yarn.lock changes
+      - run: git clean -ffdxq -e node_modules
+      # A branch runs only the tests that its changes affect. The main branch runs all of them.
+      - run: node --no-warnings "$HOME/concorde/apps/cli/src/ffci.ts" $CHANGED .
+        env:
+          CHANGED: ${{ github.ref == 'refs/heads/main' && '--all' || '--changed' }}

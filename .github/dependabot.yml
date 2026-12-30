@@ -1,8 +1,8 @@
-# GitHub's own actions in the workflows, and the few crates of the Rust programs.
+# GitHub's own actions, the few crates of the Rust programs and the packages of the example.
 version: 2
 updates:
   - package-ecosystem: github-actions
-    directory: /
+    directories: ["/", "/examples/basic/.github/workflows"]
     schedule:
       interval: weekly
     # A bad release is usually found in its first days.
@@ -21,6 +21,17 @@ updates:
       default-days: 14
     groups:
       crates:
+        patterns: ["*"]
+    commit-message:
+      prefix: build
+  - package-ecosystem: npm
+    directory: /examples/basic
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 14
+    groups:
+      example:
         patterns: ["*"]
     commit-message:
       prefix: build

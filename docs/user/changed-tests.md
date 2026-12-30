@@ -29,7 +29,7 @@ functions, not just files, so the other one is left alone.
 A test file runs again if you touch any of these:
 
 - a function it called, or the top level of a module it uses
-- a file or a Worker variable it read, or its snapshots
+- a file or a variable it read, or its snapshots
 - your vitest config, your lockfile or your Node version
 
 A new database migration reruns every file that applies the migrations.
