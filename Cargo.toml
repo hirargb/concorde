@@ -12,13 +12,13 @@ publish = false
 # Few crates, all from the tokio, hyperium, serde and rust-random projects, with exact versions.
 # None of them runs a macro from a third party at build time. Cargo.lock has the checksums.
 [workspace.dependencies]
-bytes = { version = "=1.12.1", default-features = false }
-getrandom = { version = "=0.3.4", default-features = false }
+bytes = { version = "=1.12.2", default-features = false }
+getrandom = { version = "=0.4.4", default-features = false }
 http-body-util = { version = "=0.1.5", default-features = false }
-hyper = { version = "=1.12.0", default-features = false, features = ["http1", "server"] }
-hyper-util = { version = "=0.1.21", default-features = false, features = ["http1", "server", "tokio"] }
-serde_json = { version = "=1.0.154", default-features = false, features = ["std"] }
-tokio = { version = "=1.54.1", default-features = false, features = ["io-util", "net", "rt-multi-thread", "time"] }
+hyper = { version = "=1.13.1", default-features = false, features = ["http1", "server"] }
+hyper-util = { version = "=0.1.22", default-features = false, features = ["http1", "server", "tokio"] }
+serde_json = { version = "=1.0.157", default-features = false, features = ["std"] }
+tokio = { version = "=1.54.2", default-features = false, features = ["io-util", "net", "rt-multi-thread", "time"] }
 
 cache-server = { path = "crates/cache-server" }
 runners = { path = "crates/runners" }
