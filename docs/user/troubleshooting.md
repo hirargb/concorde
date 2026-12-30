@@ -24,11 +24,6 @@ Vite 8 doesn't bring it anymore. Point to the esbuild of any other project:
 FFCI_ESBUILD=/path/to/other/node_modules/esbuild ffci-test.ts
 ```
 
-## ffci cannot simulate these bindings
-
-Your Worker uses something from the [not yet](cloudflare-workers.md#not-yet) list.
-There's no way around it for now.
-
 ## no test files found
 
 The name you gave matches no path. Leave it out to run everything.

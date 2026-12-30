@@ -8,7 +8,7 @@ Tests are rarely the only step. List all of them in `ffci.json`, next to your
   "steps": [
     { "name": "tests", "tests": true },
     { "name": "types", "paths": ["src/**", "*.json"], "run": "yarn tsc --noEmit" },
-    { "name": "bundle", "paths": ["src/**", "*.jsonc"], "run": "yarn wrangler deploy --dry-run" }
+    { "name": "build", "paths": ["src/**", "package.json"], "run": "yarn build" }
   ]
 }
 ```
@@ -65,7 +65,7 @@ gone if you delete `node_modules`.
 
 ## Use it on GitHub
 
-Copy the [example workflow](../../examples/cloudflare-worker/fast.yml). It needs
+Copy the [example workflow](../../examples/basic/.github/workflows/ci.yml). It needs
 a self-hosted runner, because the speed comes from a machine that stays warm.
 
 **Only do this in a private repository.** In a public one, anyone can open a pull

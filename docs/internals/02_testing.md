@@ -16,12 +16,6 @@ write ourselves only proves that we agree with ourselves.
 `packages/testkit` makes small projects for this. Unit tests sit next to their
 module.
 
-## Change a Workers binding
-
-Ask the real runtime first. `packages/testkit/workerd` has the questions and
-workerd's answers. Record the new answer there, watch the test fail, then change the
-simulation.
-
 ## Don't sleep
 
 Wait for the promise, the message or the exit that says it's done. Poll only for

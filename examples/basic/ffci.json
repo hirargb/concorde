@@ -1,0 +1,10 @@
+{
+  "before": [
+    { "name": "install", "when": ["yarn.lock"], "run": "yarn install --frozen-lockfile --ignore-scripts" }
+  ],
+  "steps": [
+    { "name": "tests", "tests": true },
+    { "name": "types", "paths": ["src/**", "test/**", "*.json", "yarn.lock"], "run": "yarn --silent types" },
+    { "name": "build", "paths": ["src/**", "package.json", "yarn.lock"], "run": "yarn --silent build" }
+  ]
+}

@@ -49,7 +49,6 @@ On Vite 8, set `FFCI_ESBUILD` to the folder of an esbuild package first. Vite st
 
 ## What the test runner is good at
 
-- **Slow Cloudflare Workers tests.** D1, KV, R2, queues and Durable Objects run in memory. A 3.5 second sleep takes about a millisecond.
 - **Big Node and React suites.** Your code compiles once for the whole run.
 - **Quick checks while you work.** `--changed` runs only the tests your edit can break.
 - **Flaky tests.** It remembers past runs and names the tests that pass and fail on the same code.
@@ -57,17 +56,16 @@ On Vite 8, set `FFCI_ESBUILD` to the folder of an esbuild package first. Vite st
 
 ## Benchmarks
 
-These are for the test runner. In the first project, 1,616 results are the same as in vitest, and one test still needs the real runtime.
+These are for the test runner, on a Linux server with 8 cores. Every test gave the same result as in vitest.
 
 | | Tests | vitest | Concorde | |
 | --- | ---: | ---: | ---: | --- |
-| A Cloudflare Worker with D1 | 1,617 | 206 s | 3.3 to 3.9 s | **over 50x faster** |
 | jotai | 434 | 10.67 s | 3.16 s | **3.4x faster** |
 | hono | 5,889 | 9.10 s | 5.24 s | **1.7x faster** |
 | redux | 82 | 1.04 s | 0.62 s | **1.7x faster** |
 | zustand | 298 | 2.78 s | 1.92 s | **1.4x faster** |
 
-<sub>The Worker is a private project, timed on a Mac against its own CI command. The rest ran on Linux. The gap is biggest when tests hit a database or wait on timers. On small suites it shrinks, and vitest with `--no-isolate` beats us on zustand. <a href="docs/operations/01_benchmarks.md">Every number, and how we got it</a>.</sub>
+<sub>On small suites the gap shrinks, and vitest with `--no-isolate` beats us on zustand. <a href="docs/operations/01_benchmarks.md">Every number, and how we got it</a>.</sub>
 
 ## Can you trust a pass?
 
@@ -101,8 +99,6 @@ It's new, and it has gaps:
 
 - **Job machines need a sandbox host**, the program that makes virtual machines. Concorde doesn't include one yet.
 - **The build cache** follows each tool's published interface, but we haven't run it with the tools themselves.
-- **Worker tests run in Node**, not in Cloudflare's own runtime. Keep one real vitest run before you deploy.
-- **Service bindings, workflows and WebSockets** don't work yet. [What does](docs/user/cloudflare-workers.md).
 - **Files that use `vi.mock`** go straight to vitest, so they don't get faster.
 - **Jest and vitest's browser mode** aren't supported.
 - **Next.js** is untested.

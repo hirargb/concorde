@@ -3,24 +3,7 @@
 Measured on 30 December 2026. The times are for the tests only, with vitest's second
 opinion on and coverage off.
 
-**In short:** a Worker with a database gets over 50 times faster. Ordinary projects
-get 1.4 to 3.4 times faster.
-
-## A Worker with D1
-
-A private project with 127 test files and 1,617 tests, on an Apple M1 with 8 cores.
-Other programs were running.
-
-| | vitest | Concorde |
-| --- | ---: | ---: |
-| Tests, against the project's own CI command | 206 s | 3.3 to 3.9 s |
-| All CI steps together | not measured | 3.9 to 5.1 s |
-
-On the same Mac with a heavy load or on battery, the tests took 7 to 14 s.
-
-The results agree on 1,616 tests. The last one is deferred, because it needs
-workerd's time zone data. We then put 40 faults into a copy. Vitest failed 236 tests,
-and Concorde failed all of them except the deferred one.
+**In short:** these projects get 1.4 to 3.4 times faster.
 
 ## Public projects
 
@@ -45,11 +28,3 @@ Every test gave the same result as in vitest. In copies with faults, vitest fail
 Two notes on the setup. hono ran as a single project with its main settings. With its
 own five projects, all 7,036 results match too. And jotai uses Vite 8, so we borrowed
 esbuild from another project.
-
-## Cloudflare's own examples
-
-| Example | Result |
-| --- | --- |
-| `d1`, `kv-r2-caches`, `queues`, `durable-objects` | Pass |
-| `basics-unit-integration-self`, `request-mocking` | Pass with vitest's help |
-| Service bindings, workflows, WebAssembly, `define` | Stop with an error |
