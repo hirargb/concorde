@@ -1,0 +1,52 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+# It reviews and never approves, and the features that write code are off.
+early_access: false
+reviews:
+  profile: chill
+  high_level_summary: false
+  sequence_diagrams: false
+  in_progress_fortune: false
+  suggested_labels: false
+  suggested_reviewers: false
+  auto_approvals:
+    enabled: false
+    allow_author_approval: false
+  auto_review:
+    enabled: true
+    drafts: false
+  finishing_touches:
+    unit_tests:
+      enabled: false
+    simplify:
+      enabled: false
+    autofix:
+      enabled: false
+    fix_ci:
+      enabled: false
+    resolve_merge_conflict:
+      enabled: false
+  path_filters:
+    - "!**/Cargo.lock"
+    - "!**/yarn.lock"
+    - "!packages/testkit/workerd/answers.json"
+  path_instructions:
+    - path: "packages/{runner,selection,vitest-runtime}/**"
+      instructions: >-
+        The worst defect here is a wrong pass: a test that Concorde reports as passed and vitest would fail.
+        Look for that first.
+    - path: "crates/**"
+      instructions: >-
+        Look for a job that can reach the next one, a token in a log, an error or an argument, and a cache entry
+        that changes after it is finished.
+    - path: ".github/workflows/**"
+      instructions: >-
+        Every action is GitHub's own and pinned by commit, and permissions are the least that work. Flag anything else.
+chat:
+  art: false
+knowledge_base:
+  code_guidelines:
+    enabled: true
+    filePatterns: ["AGENTS.md"]
+issue_enrichment:
+  planning:
+    enabled: false
